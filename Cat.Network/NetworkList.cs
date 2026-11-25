@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace Cat.Network;
 
 public abstract class NetworkList<T> : IList<T>, INetworkCollection {
-	private static NetworkCollectionSerializer.ItemCodec Codec { get; } = NetworkCollectionSerializer.GetCodec<T>();
+	private static NetworkCollectionSerializer.ItemCodec<T> Codec { get; } = NetworkCollectionSerializer.GetCodec<T>();
 
 	internal NetworkList() { }
 
@@ -197,7 +197,7 @@ public abstract class NetworkList<T> : IList<T>, INetworkCollection {
 			switch (operationType) {
 				case NetworkCollectionOperationType.Add: {
 					int itemLength = ReadInt32(data, ref offset);
-					T item = Codec.DeserializeFull<T>(data.Slice(offset, itemLength), context);
+					T item = Codec.DeserializeFull(data.Slice(offset, itemLength), context);
 					offset += itemLength;
 					AddDeserialized(item);
 					OperationBuffer.Add(new NetworkCollectionOperation<T>(NetworkCollectionOperationType.Add, Items.Count - 1, item));
@@ -207,7 +207,7 @@ public abstract class NetworkList<T> : IList<T>, INetworkCollection {
 				case NetworkCollectionOperationType.Insert: {
 					int index = ReadInt32(data, ref offset);
 					int itemLength = ReadInt32(data, ref offset);
-					T item = Codec.DeserializeFull<T>(data.Slice(offset, itemLength), context);
+					T item = Codec.DeserializeFull(data.Slice(offset, itemLength), context);
 					offset += itemLength;
 					InsertDeserialized(index, item);
 					OperationBuffer.Add(new NetworkCollectionOperation<T>(NetworkCollectionOperationType.Insert, index, item));
@@ -224,7 +224,7 @@ public abstract class NetworkList<T> : IList<T>, INetworkCollection {
 				case NetworkCollectionOperationType.Set: {
 					int index = ReadInt32(data, ref offset);
 					int itemLength = ReadInt32(data, ref offset);
-					T item = Codec.DeserializeFull<T>(data.Slice(offset, itemLength), context);
+					T item = Codec.DeserializeFull(data.Slice(offset, itemLength), context);
 					offset += itemLength;
 					SetDeserialized(index, item);
 					OperationBuffer.Add(new NetworkCollectionOperation<T>(NetworkCollectionOperationType.Set, index, item));

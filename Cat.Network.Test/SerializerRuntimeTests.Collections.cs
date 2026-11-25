@@ -7,6 +7,41 @@ namespace Cat.Network.Test;
 
 public sealed partial class SerializerRuntimeTests {
 	[Test]
+	public void EnumDictionary_SnapshotWritesAndDeltaReadsDoNotAllocatePerItem() {
+		SerializationContext context = new(new TypeCatalogue());
+		SerializationOptions snapshotOptions = new(MemberSelectionMode.All, MemberIdentificationMode.Index);
+		SerializationOptions deltaOptions = new(MemberSelectionMode.Dirty, MemberIdentificationMode.Index);
+		RelayEnumState source = new();
+		RelayEnumState target = new();
+		INetworkCollection sourceCollection = source.Codes;
+		INetworkCollection targetCollection = target.Codes;
+		const WireFlags flags = WireFlags.Low | WireFlags.High;
+		source.Codes[flags] = null;
+		sourceCollection.ClearDirtyState(context);
+		source.Codes[flags] = SignedWireCode.Negative;
+		target.Codes[flags] = null;
+
+		BufferWriter snapshot = new();
+		BufferWriter delta = new();
+		sourceCollection.Serialize(delta, context, deltaOptions);
+		sourceCollection.Serialize(snapshot, context, snapshotOptions);
+		targetCollection.Deserialize(delta.GetWrittenSpan(), context);
+		targetCollection.ClearDirtyState(context);
+
+		long before = GC.GetAllocatedBytesForCurrentThread();
+		for (int iteration = 0; iteration < 128; iteration++) {
+			snapshot.Clear();
+			sourceCollection.Serialize(snapshot, context, snapshotOptions);
+			targetCollection.Deserialize(delta.GetWrittenSpan(), context);
+			targetCollection.ClearDirtyState(context);
+		}
+		long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+		Assert.That(allocatedBytes, Is.Zero);
+		Assert.That(target.Codes[flags], Is.EqualTo(SignedWireCode.Negative));
+	}
+
+	[Test]
 	public void NetworkCollectionBaseTypes_DoNotExposeInfrastructureMembersPublicly() {
 		Assert.Multiple(() => {
 			Assert.That(typeof(NetworkList<int>).GetConstructors(BindingFlags.Instance | BindingFlags.Public), Is.Empty);

@@ -5,8 +5,8 @@ using System.Collections.Generic;
 namespace Cat.Network;
 
 public abstract class NetworkDictionary<TKey, TValue> : IDictionary<TKey, TValue>, INetworkCollection where TKey : notnull {
-	private static NetworkCollectionSerializer.ItemCodec KeyCodec { get; } = NetworkCollectionSerializer.GetCodec<TKey>();
-	private static NetworkCollectionSerializer.ItemCodec ValueCodec { get; } = NetworkCollectionSerializer.GetCodec<TValue>();
+	private static NetworkCollectionSerializer.ItemCodec<TKey> KeyCodec { get; } = NetworkCollectionSerializer.GetCodec<TKey>();
+	private static NetworkCollectionSerializer.ItemCodec<TValue> ValueCodec { get; } = NetworkCollectionSerializer.GetCodec<TValue>();
 
 	public delegate void DictionaryChangedEvent(NetworkDictionary<TKey, TValue> sender, TKey key);
 
@@ -372,7 +372,7 @@ public abstract class NetworkDictionary<TKey, TValue> : IDictionary<TKey, TValue
 			throw new InvalidOperationException("Dictionary key payload is truncated.");
 		}
 
-		TKey key = KeyCodec.DeserializeFull<TKey>(data.Slice(offset, keyLength), context);
+		TKey key = KeyCodec.DeserializeFull(data.Slice(offset, keyLength), context);
 		offset += keyLength;
 		return key;
 	}
@@ -383,7 +383,7 @@ public abstract class NetworkDictionary<TKey, TValue> : IDictionary<TKey, TValue
 			throw new InvalidOperationException("Dictionary value payload is truncated.");
 		}
 
-		TValue value = ValueCodec.DeserializeFull<TValue>(data.Slice(offset, valueLength), context);
+		TValue value = ValueCodec.DeserializeFull(data.Slice(offset, valueLength), context);
 		offset += valueLength;
 		return value;
 	}
