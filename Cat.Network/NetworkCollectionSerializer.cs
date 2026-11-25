@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Reflection;
 
 namespace Cat.Network;
@@ -59,6 +60,20 @@ internal static class NetworkCollectionSerializer {
 					};
 				},
 				deserializeUpdate: static (_, _, _) => throw new InvalidOperationException("Nullable collection items do not support update operations."));
+		}
+
+		if (declaredType.IsEnum) {
+			Type underlyingType = Enum.GetUnderlyingType(declaredType);
+			ItemCodec underlyingCodec = GetOrCreateCodec(underlyingType);
+			return new ItemCodec(
+				isNetworkObject: false,
+				serializeFull: (writer, value, context, options) =>
+					underlyingCodec.SerializeFullObject(writer, Convert.ChangeType(value, underlyingType, CultureInfo.InvariantCulture), context, options),
+				serializeUpdate: (writer, value, context, options) =>
+					underlyingCodec.SerializeUpdateObject(writer, Convert.ChangeType(value, underlyingType, CultureInfo.InvariantCulture), context, options),
+				deserializeFull: (ReadOnlySpan<byte> data, ref int offset, SerializationContext context) =>
+					Enum.ToObject(declaredType, underlyingCodec.DeserializeFullObject(data, ref offset, context)!),
+				deserializeUpdate: static (_, _, _) => throw new InvalidOperationException("Enum collection items do not support update operations."));
 		}
 
 		if (declaredType == typeof(bool)) {

@@ -226,6 +226,7 @@ internal static class NetworkObjectSerializerGenerator {
 	}
 
 	private static string DeserializePropertyBody(NetworkPropertyModel property) {
+		string cast = property.EnumUnderlyingTypeName is null ? string.Empty : $"({property.RuntimeTypeName})";
 		switch (property.SerializationKind) {
 			case NetworkPropertySerializationKind.Boolean:
 				return $$"""
@@ -241,7 +242,7 @@ internal static class NetworkObjectSerializerGenerator {
 						return;
 					}
 
-					Set{{property.Name}}(typedTarget, valueData[0]);
+					Set{{property.Name}}(typedTarget, {{cast}}valueData[0]);
 					""";
 			case NetworkPropertySerializationKind.SByte:
 				return $$"""
@@ -249,7 +250,7 @@ internal static class NetworkObjectSerializerGenerator {
 						return;
 					}
 
-					Set{{property.Name}}(typedTarget, unchecked((sbyte)valueData[0]));
+					Set{{property.Name}}(typedTarget, {{cast}}unchecked((sbyte)valueData[0]));
 					""";
 			case NetworkPropertySerializationKind.Int16:
 				return BinaryPrimitiveBody(property, "ReadInt16LittleEndian", 2);
@@ -449,6 +450,7 @@ internal static class NetworkObjectSerializerGenerator {
 	}
 
 	private static string SerializeBinaryPrimitivePropertyBody(NetworkPropertyModel property, string writeMethod) {
+		string cast = property.EnumUnderlyingTypeName is { } underlyingType ? $"({underlyingType})" : string.Empty;
 		if (property.IsNullableValueType) {
 			return $$"""
 				{{property.TypeName}} currentValue = Get{{property.Name}}(typedTarget);
@@ -458,13 +460,13 @@ internal static class NetworkObjectSerializerGenerator {
 				}
 
 				writer.WriteByte(1);
-				writer.{{writeMethod}}(currentValue.Value);
+				writer.{{writeMethod}}({{cast}}currentValue.Value);
 				return;
 				""";
 		}
 
 		return $$"""
-			writer.{{writeMethod}}(Get{{property.Name}}(typedTarget));
+			writer.{{writeMethod}}({{cast}}Get{{property.Name}}(typedTarget));
 			return;
 			""";
 	}
@@ -549,6 +551,10 @@ internal static class NetworkObjectSerializerGenerator {
 	}
 
 	private static string SerializeNonNullableStructFieldWrite(NetworkStructFieldModel field, string valueExpression) {
+		if (field.EnumUnderlyingTypeName is { } underlyingType) {
+			valueExpression = $"({underlyingType}){valueExpression}";
+		}
+
 		return field.SerializationKind switch {
 			NetworkPropertySerializationKind.Boolean => $$"""
 				writer.WriteByte({{valueExpression}} ? (byte)1 : (byte)0);
@@ -653,12 +659,13 @@ internal static class NetworkObjectSerializerGenerator {
 	}
 
 	private static string BinaryPrimitiveBody(NetworkPropertyModel property, string binaryPrimitiveMethod, int byteLength) {
+		string cast = property.EnumUnderlyingTypeName is null ? string.Empty : $"({property.RuntimeTypeName})";
 		return $$"""
 			if (valueData.Length != {{byteLength}}) {
 				return;
 			}
 
-			Set{{property.Name}}(typedTarget, global::System.Buffers.Binary.BinaryPrimitives.{{binaryPrimitiveMethod}}(valueData));
+			Set{{property.Name}}(typedTarget, {{cast}}global::System.Buffers.Binary.BinaryPrimitives.{{binaryPrimitiveMethod}}(valueData));
 			""";
 	}
 
@@ -757,6 +764,7 @@ internal static class NetworkObjectSerializerGenerator {
 	}
 
 	private static string DeserializeNonNullableStructFieldAssignment(NetworkStructFieldModel field, string targetExpression) {
+		string cast = field.EnumUnderlyingTypeName is null ? string.Empty : $"({field.RuntimeTypeName})";
 		return field.SerializationKind switch {
 			NetworkPropertySerializationKind.Boolean => $$"""
 				if (valueData.Length < 1) {
@@ -771,7 +779,7 @@ internal static class NetworkObjectSerializerGenerator {
 					return;
 				}
 
-				{{targetExpression}}.{{field.Name}} = valueData[0];
+				{{targetExpression}}.{{field.Name}} = {{cast}}valueData[0];
 				valueData = valueData[1..];
 				""",
 			NetworkPropertySerializationKind.SByte => $$"""
@@ -779,7 +787,7 @@ internal static class NetworkObjectSerializerGenerator {
 					return;
 				}
 
-				{{targetExpression}}.{{field.Name}} = unchecked((sbyte)valueData[0]);
+				{{targetExpression}}.{{field.Name}} = {{cast}}unchecked((sbyte)valueData[0]);
 				valueData = valueData[1..];
 				""",
 			NetworkPropertySerializationKind.Int16 => StructBinaryPrimitiveBody(field, targetExpression, "ReadInt16LittleEndian", 2),
@@ -834,12 +842,13 @@ internal static class NetworkObjectSerializerGenerator {
 	}
 
 	private static string StructBinaryPrimitiveBody(NetworkStructFieldModel field, string targetExpression, string binaryPrimitiveMethod, int byteLength) {
+		string cast = field.EnumUnderlyingTypeName is null ? string.Empty : $"({field.RuntimeTypeName})";
 		return $$"""
 			if (valueData.Length < {{byteLength}}) {
 				return;
 			}
 
-			{{targetExpression}}.{{field.Name}} = global::System.Buffers.Binary.BinaryPrimitives.{{binaryPrimitiveMethod}}(valueData);
+			{{targetExpression}}.{{field.Name}} = {{cast}}global::System.Buffers.Binary.BinaryPrimitives.{{binaryPrimitiveMethod}}(valueData);
 			valueData = valueData[{{byteLength}}..];
 			""";
 	}

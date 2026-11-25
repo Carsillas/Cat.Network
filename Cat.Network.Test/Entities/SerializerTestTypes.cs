@@ -381,3 +381,46 @@ public struct RelayMessagePoint {
 	public int X;
 	public string Name;
 }
+
+[Flags]
+public enum WireFlags : ulong {
+	Low = 1,
+	High = 1UL << 63
+}
+
+public enum SignedWireCode : sbyte {
+	Negative = -2
+}
+
+public struct EnumWireDetails {
+	public SignedWireCode? Code;
+}
+
+[NetworkObject(Version = 2)]
+public partial class RelayEnumState : NetworkEntity {
+	[NetworkProperty]
+	public partial WireFlags Flags { get; set; }
+
+	[NetworkProperty]
+	public partial SignedWireCode? Code { get; set; }
+
+	[NetworkProperty]
+	public partial EnumWireDetails Details { get; set; }
+
+	[NetworkCollection]
+	public partial NetworkDictionary<WireFlags, SignedWireCode?> Codes { get; }
+
+	[NetworkCollection]
+	public partial NetworkList<EnumWireDetails> Entries { get; }
+
+	[RPC]
+	public partial void ApplyEnums(WireFlags flags, SignedWireCode? code);
+
+	[Broadcast]
+	public partial void PublishEnums(EnumWireDetails details);
+
+	[UpgradeTo(2)]
+	private static void UpgradeToVersion2(NetworkObjectUpgradeReader reader, NetworkObjectUpgradeWriter writer) {
+		writer.Write("Details", reader.Get<EnumWireDetails>("LegacyDetails"));
+	}
+}

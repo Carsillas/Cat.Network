@@ -285,15 +285,19 @@ internal static class NetworkObjectMessagesGenerator {
 					writer.WriteByte(0);
 				} else {
 					writer.WriteByte(1);
-					{{SerializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.StructFields, currentValue + ".Value", stringLengthPrefixed: false)}}
+					{{SerializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.EnumUnderlyingTypeName, parameter.StructFields, currentValue + ".Value", stringLengthPrefixed: false)}}
 				}
 				""";
 		}
 
-		return SerializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.StructFields, valueExpression, stringLengthPrefixed: false);
+		return SerializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.EnumUnderlyingTypeName, parameter.StructFields, valueExpression, stringLengthPrefixed: false);
 	}
 
-	private static string SerializeNonNullableValue(NetworkPropertySerializationKind kind, string runtimeTypeName, ImmutableArray<NetworkStructFieldModel> structFields, string valueExpression, bool stringLengthPrefixed) {
+	private static string SerializeNonNullableValue(NetworkPropertySerializationKind kind, string runtimeTypeName, string? enumUnderlyingTypeName, ImmutableArray<NetworkStructFieldModel> structFields, string valueExpression, bool stringLengthPrefixed) {
+		if (enumUnderlyingTypeName is not null) {
+			valueExpression = $"({enumUnderlyingTypeName}){valueExpression}";
+		}
+
 		switch (kind) {
 			case NetworkPropertySerializationKind.Boolean:
 				return $"writer.WriteByte({valueExpression} ? (byte)1 : (byte)0);";
@@ -379,7 +383,7 @@ internal static class NetworkObjectMessagesGenerator {
 					writer.WriteByte(0);
 				} else {
 					writer.WriteByte(1);
-					{{SerializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.StructFields, fieldPath + ".Value", stringLengthPrefixed: true)}}
+					{{SerializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.EnumUnderlyingTypeName, field.StructFields, fieldPath + ".Value", stringLengthPrefixed: true)}}
 				}
 				""";
 		}
@@ -395,7 +399,7 @@ internal static class NetworkObjectMessagesGenerator {
 				""";
 		}
 
-		return SerializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.StructFields, $"{targetExpression}.{field.Name}", stringLengthPrefixed: true);
+		return SerializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.EnumUnderlyingTypeName, field.StructFields, $"{targetExpression}.{field.Name}", stringLengthPrefixed: true);
 	}
 
 	private static string SerializeNetworkObjectValue(string valueExpression) {
@@ -430,7 +434,7 @@ internal static class NetworkObjectMessagesGenerator {
 						break;
 					case 1:
 						{{parameter.RuntimeTypeName}} {{localValue}};
-						{{DeserializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.StructFields, valueData, localValue, stringLengthPrefixed: false)}}
+						{{DeserializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.EnumUnderlyingTypeName, parameter.StructFields, valueData, localValue, stringLengthPrefixed: false)}}
 						{{targetName}} = {{localValue}};
 						break;
 					default:
@@ -439,10 +443,11 @@ internal static class NetworkObjectMessagesGenerator {
 				""";
 		}
 
-		return DeserializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.StructFields, valueData, targetName, stringLengthPrefixed: false);
+		return DeserializeNonNullableValue(parameter.SerializationKind, parameter.RuntimeTypeName, parameter.EnumUnderlyingTypeName, parameter.StructFields, valueData, targetName, stringLengthPrefixed: false);
 	}
 
-	private static string DeserializeNonNullableValue(NetworkPropertySerializationKind kind, string runtimeTypeName, ImmutableArray<NetworkStructFieldModel> structFields, string valueData, string targetName, bool stringLengthPrefixed) {
+	private static string DeserializeNonNullableValue(NetworkPropertySerializationKind kind, string runtimeTypeName, string? enumUnderlyingTypeName, ImmutableArray<NetworkStructFieldModel> structFields, string valueData, string targetName, bool stringLengthPrefixed) {
+		string cast = enumUnderlyingTypeName is null ? string.Empty : $"({runtimeTypeName})";
 		switch (kind) {
 			case NetworkPropertySerializationKind.Boolean:
 				return $$"""
@@ -457,7 +462,7 @@ internal static class NetworkObjectMessagesGenerator {
 					if ({{valueData}}.Length < 1) {
 						return false;
 					}
-					{{targetName}} = {{valueData}}[0];
+					{{targetName}} = {{cast}}{{valueData}}[0];
 					{{valueData}} = {{valueData}}[1..];
 					""";
 			case NetworkPropertySerializationKind.SByte:
@@ -465,25 +470,25 @@ internal static class NetworkObjectMessagesGenerator {
 					if ({{valueData}}.Length < 1) {
 						return false;
 					}
-					{{targetName}} = unchecked((sbyte){{valueData}}[0]);
+					{{targetName}} = {{cast}}unchecked((sbyte){{valueData}}[0]);
 					{{valueData}} = {{valueData}}[1..];
 					""";
 			case NetworkPropertySerializationKind.Int16:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadInt16LittleEndian", 2);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadInt16LittleEndian", 2);
 			case NetworkPropertySerializationKind.UInt16:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadUInt16LittleEndian", 2);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadUInt16LittleEndian", 2);
 			case NetworkPropertySerializationKind.Int32:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadInt32LittleEndian", 4);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadInt32LittleEndian", 4);
 			case NetworkPropertySerializationKind.UInt32:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadUInt32LittleEndian", 4);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadUInt32LittleEndian", 4);
 			case NetworkPropertySerializationKind.Int64:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadInt64LittleEndian", 8);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadInt64LittleEndian", 8);
 			case NetworkPropertySerializationKind.UInt64:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadUInt64LittleEndian", 8);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadUInt64LittleEndian", 8);
 			case NetworkPropertySerializationKind.Single:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadSingleLittleEndian", 4);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadSingleLittleEndian", 4);
 			case NetworkPropertySerializationKind.Double:
-				return DeserializeBinaryPrimitive(valueData, targetName, "ReadDoubleLittleEndian", 8);
+				return DeserializeBinaryPrimitive(valueData, targetName, cast, "ReadDoubleLittleEndian", 8);
 			case NetworkPropertySerializationKind.String:
 				return stringLengthPrefixed
 					? $$"""
@@ -519,12 +524,12 @@ internal static class NetworkObjectMessagesGenerator {
 		}
 	}
 
-	private static string DeserializeBinaryPrimitive(string valueData, string targetName, string methodName, int byteLength) {
+	private static string DeserializeBinaryPrimitive(string valueData, string targetName, string cast, string methodName, int byteLength) {
 		return $$"""
 			if ({{valueData}}.Length < {{byteLength}}) {
 				return false;
 			}
-			{{targetName}} = global::System.Buffers.Binary.BinaryPrimitives.{{methodName}}({{valueData}});
+			{{targetName}} = {{cast}}global::System.Buffers.Binary.BinaryPrimitives.{{methodName}}({{valueData}});
 			{{valueData}} = {{valueData}}[{{byteLength}}..];
 			""";
 	}
@@ -588,7 +593,7 @@ internal static class NetworkObjectMessagesGenerator {
 						break;
 					case 1:
 						{{field.RuntimeTypeName}} {{fieldPath}};
-						{{DeserializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.StructFields, valueData, fieldPath, stringLengthPrefixed: true)}}
+						{{DeserializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.EnumUnderlyingTypeName, field.StructFields, valueData, fieldPath, stringLengthPrefixed: true)}}
 						{{targetExpression}}.{{field.Name}} = {{fieldPath}};
 						break;
 					default:
@@ -609,7 +614,7 @@ internal static class NetworkObjectMessagesGenerator {
 				""";
 		}
 
-		return DeserializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.StructFields, valueData, $"{targetExpression}.{field.Name}", stringLengthPrefixed: true);
+		return DeserializeNonNullableValue(field.SerializationKind, field.RuntimeTypeName, field.EnumUnderlyingTypeName, field.StructFields, valueData, $"{targetExpression}.{field.Name}", stringLengthPrefixed: true);
 	}
 
 	private static string DeserializeNetworkObjectValue(string runtimeTypeName, string valueData, string targetName) {

@@ -231,6 +231,10 @@ internal static class NetworkMessageAttributeAnalyzer {
 			return IsSupportedParameterType(namedType.TypeArguments[0], networkObjectType);
 		}
 
+		if (type is INamedTypeSymbol { EnumUnderlyingType: { } underlyingType }) {
+			type = underlyingType;
+		}
+
 		switch (type.SpecialType) {
 			case SpecialType.System_Boolean:
 			case SpecialType.System_Byte:

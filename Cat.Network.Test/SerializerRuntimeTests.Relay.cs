@@ -1022,6 +1022,50 @@ public sealed partial class SerializerRuntimeTests {
 	}
 
 	[Test]
+	public void RelayEnums_RoundTripThroughPropertiesCollectionsRpcAndBroadcast() {
+		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayEnumState));
+		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
+		RelayClient owner = new(catalogue);
+		RelayClient observer = new(catalogue);
+		owner.Connect(daemon.Connect());
+		observer.Connect(daemon.Connect());
+		Pump(server, owner, observer);
+
+		const WireFlags flags = WireFlags.Low | WireFlags.High;
+		const SignedWireCode unnamedCode = (SignedWireCode)sbyte.MinValue;
+		EnumWireDetails details = new() { Code = unnamedCode };
+		RelayEnumState entity = new() { Flags = flags, Code = unnamedCode, Details = details };
+		entity.Codes[flags] = unnamedCode;
+		entity.Entries.Add(details);
+		owner.Spawn(entity);
+		Pump(server, owner, observer);
+
+		Assert.That(observer.TryGetEntity(entity.Id, out NetworkEntity? proxyEntity), Is.True);
+		RelayEnumState proxy = (RelayEnumState)proxyEntity!;
+		Assert.That(proxy.Flags, Is.EqualTo(flags));
+		Assert.That(proxy.Code, Is.EqualTo(unnamedCode));
+		Assert.That(proxy.Details.Code, Is.EqualTo(unnamedCode));
+		Assert.That(proxy.Codes[flags], Is.EqualTo(unnamedCode));
+		Assert.That(proxy.Entries[0].Code, Is.EqualTo(unnamedCode));
+
+		(WireFlags Flags, SignedWireCode? Code) rpc = default;
+		SignedWireCode? broadcast = null;
+		entity.ApplyEnumsReceived += (_, _, value, code) => rpc = (value, code);
+		proxy.PublishEnumsReceived += (_, _, value) => broadcast = value.Code;
+		proxy.ApplyEnums(flags, unnamedCode);
+		entity.PublishEnums(details);
+		entity.Code = null;
+		entity.Codes[flags] = null;
+		Pump(server, owner, observer);
+
+		Assert.That(rpc, Is.EqualTo((flags, (SignedWireCode?)unnamedCode)));
+		Assert.That(broadcast, Is.EqualTo(unnamedCode));
+		Assert.That(proxy.Code, Is.Null);
+		Assert.That(proxy.Codes[flags], Is.Null);
+	}
+
+	[Test]
 	public void RelayBroadcast_OwnerInvocation_InvokesLocallyAndForwardsToOtherClients() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayMessageState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());

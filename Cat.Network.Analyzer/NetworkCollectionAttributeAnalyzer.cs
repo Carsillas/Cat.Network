@@ -206,14 +206,14 @@ internal static class NetworkCollectionAttributeAnalyzer {
 	}
 
 	private static bool IsSupportedCollectionValueType(ITypeSymbol type, INamedTypeSymbol networkObjectType) {
-		if (IsSupportedScalarOrStringOrGuidType(type)) {
-			return true;
-		}
-
 		if (type is INamedTypeSymbol namedType &&
 		    namedType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
 		    namedType.TypeArguments.Length == 1) {
 			type = namedType.TypeArguments[0];
+		}
+
+		if (IsSupportedScalarOrStringOrGuidType(type)) {
+			return true;
 		}
 
 		if (type.TypeKind == TypeKind.Struct && type is INamedTypeSymbol structType) {
@@ -270,41 +270,13 @@ internal static class NetworkCollectionAttributeAnalyzer {
 	}
 
 	private static bool IsSupportedStructFieldType(ITypeSymbol type, INamedTypeSymbol networkObjectType) {
-		if (type.SpecialType is SpecialType.System_Boolean or
-		    SpecialType.System_Byte or
-		    SpecialType.System_SByte or
-		    SpecialType.System_Int16 or
-		    SpecialType.System_UInt16 or
-		    SpecialType.System_Int32 or
-		    SpecialType.System_UInt32 or
-		    SpecialType.System_Int64 or
-		    SpecialType.System_UInt64 or
-		    SpecialType.System_Single or
-		    SpecialType.System_Double or
-		    SpecialType.System_String) {
-			return true;
+		if (type is INamedTypeSymbol namedType &&
+		    namedType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+		    namedType.TypeArguments.Length == 1) {
+			type = namedType.TypeArguments[0];
 		}
 
-		if (type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::System.Guid") {
-			return true;
-		}
-
-		if (type.SpecialType is SpecialType.System_Boolean or
-		    SpecialType.System_Byte or
-		    SpecialType.System_SByte or
-		    SpecialType.System_Int16 or
-		    SpecialType.System_UInt16 or
-		    SpecialType.System_Int32 or
-		    SpecialType.System_UInt32 or
-		    SpecialType.System_Int64 or
-		    SpecialType.System_UInt64 or
-		    SpecialType.System_Single or
-		    SpecialType.System_Double or
-		    SpecialType.System_String) {
-			return true;
-		}
-
-		if (type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::System.Guid") {
+		if (IsSupportedScalarOrStringOrGuidType(type)) {
 			return true;
 		}
 
@@ -319,6 +291,10 @@ internal static class NetworkCollectionAttributeAnalyzer {
 	}
 
 	private static bool IsSupportedScalarOrStringOrGuidType(ITypeSymbol type) {
+		if (type is INamedTypeSymbol { EnumUnderlyingType: { } underlyingType }) {
+			type = underlyingType;
+		}
+
 		if (type.SpecialType is SpecialType.System_Boolean or
 		    SpecialType.System_Byte or
 		    SpecialType.System_SByte or

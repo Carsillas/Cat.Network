@@ -17,9 +17,10 @@ internal sealed class NetworkPropertyModel : IEquatable<NetworkPropertyModel> {
 		SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
 		SymbolDisplayGenericsOptions.IncludeTypeParameters);
 
-	private NetworkPropertyModel(string typeName, string runtimeTypeName, string declaringTypeName, string name, string accessibility, string getterAccessibility, string setterAccessibility, int propertyIndex, NetworkPropertySerializationKind serializationKind, bool isNullableValueType, ImmutableArray<NetworkStructFieldModel> structFields) {
+	private NetworkPropertyModel(string typeName, string runtimeTypeName, string? enumUnderlyingTypeName, string declaringTypeName, string name, string accessibility, string getterAccessibility, string setterAccessibility, int propertyIndex, NetworkPropertySerializationKind serializationKind, bool isNullableValueType, ImmutableArray<NetworkStructFieldModel> structFields) {
 		TypeName = typeName;
 		RuntimeTypeName = runtimeTypeName;
+		EnumUnderlyingTypeName = enumUnderlyingTypeName;
 		DeclaringTypeName = declaringTypeName;
 		Name = name;
 		Accessibility = accessibility;
@@ -34,6 +35,8 @@ internal sealed class NetworkPropertyModel : IEquatable<NetworkPropertyModel> {
 	public string TypeName { get; }
 
 	public string RuntimeTypeName { get; }
+
+	public string? EnumUnderlyingTypeName { get; }
 
 	public string DeclaringTypeName { get; }
 
@@ -60,6 +63,7 @@ internal sealed class NetworkPropertyModel : IEquatable<NetworkPropertyModel> {
 		return new NetworkPropertyModel(
 			property.Type.ToDisplayString(FullyQualifiedTypeFormat),
 			effectiveType.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(FullyQualifiedNonNullableTypeFormat),
+			(effectiveType as INamedTypeSymbol)?.EnumUnderlyingType?.ToDisplayString(FullyQualifiedNonNullableTypeFormat),
 			property.ContainingType.ToDisplayString(FullyQualifiedTypeFormat),
 			property.Name,
 			GetAccessibility(property.DeclaredAccessibility),
@@ -75,6 +79,7 @@ internal sealed class NetworkPropertyModel : IEquatable<NetworkPropertyModel> {
 		return other is not null &&
 		       TypeName == other.TypeName &&
 		       RuntimeTypeName == other.RuntimeTypeName &&
+		       EnumUnderlyingTypeName == other.EnumUnderlyingTypeName &&
 		       DeclaringTypeName == other.DeclaringTypeName &&
 		       Name == other.Name &&
 		       Accessibility == other.Accessibility &&
@@ -94,6 +99,7 @@ internal sealed class NetworkPropertyModel : IEquatable<NetworkPropertyModel> {
 		unchecked {
 			int hashCode = TypeName.GetHashCode();
 			hashCode = (hashCode * 397) ^ RuntimeTypeName.GetHashCode();
+			hashCode = (hashCode * 397) ^ (EnumUnderlyingTypeName?.GetHashCode() ?? 0);
 			hashCode = (hashCode * 397) ^ DeclaringTypeName.GetHashCode();
 			hashCode = (hashCode * 397) ^ Name.GetHashCode();
 			hashCode = (hashCode * 397) ^ Accessibility.GetHashCode();
@@ -118,6 +124,10 @@ internal sealed class NetworkPropertyModel : IEquatable<NetworkPropertyModel> {
 	}
 
 	private static (NetworkPropertySerializationKind SerializationKind, ImmutableArray<NetworkStructFieldModel> StructFields) GetSerializationMetadata(ITypeSymbol type) {
+		if (type is INamedTypeSymbol { EnumUnderlyingType: { } underlyingType }) {
+			type = underlyingType;
+		}
+
 		switch (type.SpecialType) {
 			case SpecialType.System_Boolean:
 				return (NetworkPropertySerializationKind.Boolean, ImmutableArray<NetworkStructFieldModel>.Empty);

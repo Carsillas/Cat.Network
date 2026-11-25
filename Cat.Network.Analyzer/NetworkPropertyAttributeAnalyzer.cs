@@ -163,14 +163,14 @@ internal static class NetworkPropertyAttributeAnalyzer {
 	}
 
 	private static bool IsSupportedNetworkPropertyType(ITypeSymbol type, INamedTypeSymbol networkObjectType, ImmutableHashSet<ITypeSymbol> visitedTypes) {
-		if (IsSupportedScalarOrStringOrGuidType(type)) {
-			return true;
-		}
-
 		if (type is INamedTypeSymbol namedType &&
 		    namedType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
 		    namedType.TypeArguments.Length == 1) {
 			type = namedType.TypeArguments[0];
+		}
+
+		if (IsSupportedScalarOrStringOrGuidType(type)) {
+			return true;
 		}
 
 		if (type.TypeKind == TypeKind.Struct && type is INamedTypeSymbol structType) {
@@ -196,6 +196,10 @@ internal static class NetworkPropertyAttributeAnalyzer {
 	}
 
 	private static bool IsSupportedScalarOrStringOrGuidType(ITypeSymbol type) {
+		if (type is INamedTypeSymbol { EnumUnderlyingType: { } underlyingType }) {
+			type = underlyingType;
+		}
+
 		if (type.SpecialType is SpecialType.System_Boolean or
 		    SpecialType.System_Byte or
 		    SpecialType.System_SByte or

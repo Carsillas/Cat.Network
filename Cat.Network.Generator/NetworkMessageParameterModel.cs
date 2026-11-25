@@ -17,9 +17,10 @@ internal sealed class NetworkMessageParameterModel : IEquatable<NetworkMessagePa
 		SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
 		SymbolDisplayGenericsOptions.IncludeTypeParameters);
 
-	private NetworkMessageParameterModel(string typeName, string runtimeTypeName, string name, NetworkPropertySerializationKind serializationKind, bool isNullableValueType, ImmutableArray<NetworkStructFieldModel> structFields) {
+	private NetworkMessageParameterModel(string typeName, string runtimeTypeName, string? enumUnderlyingTypeName, string name, NetworkPropertySerializationKind serializationKind, bool isNullableValueType, ImmutableArray<NetworkStructFieldModel> structFields) {
 		TypeName = typeName;
 		RuntimeTypeName = runtimeTypeName;
+		EnumUnderlyingTypeName = enumUnderlyingTypeName;
 		Name = name;
 		SerializationKind = serializationKind;
 		IsNullableValueType = isNullableValueType;
@@ -29,6 +30,8 @@ internal sealed class NetworkMessageParameterModel : IEquatable<NetworkMessagePa
 	public string TypeName { get; }
 
 	public string RuntimeTypeName { get; }
+
+	public string? EnumUnderlyingTypeName { get; }
 
 	public string Name { get; }
 
@@ -45,6 +48,7 @@ internal sealed class NetworkMessageParameterModel : IEquatable<NetworkMessagePa
 		return new NetworkMessageParameterModel(
 			parameter.Type.ToDisplayString(FullyQualifiedTypeFormat),
 			effectiveType.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(FullyQualifiedNonNullableTypeFormat),
+			(effectiveType as INamedTypeSymbol)?.EnumUnderlyingType?.ToDisplayString(FullyQualifiedNonNullableTypeFormat),
 			parameter.Name,
 			serializationKind,
 			isNullableValueType,
@@ -55,6 +59,7 @@ internal sealed class NetworkMessageParameterModel : IEquatable<NetworkMessagePa
 		return other is not null &&
 		       TypeName == other.TypeName &&
 		       RuntimeTypeName == other.RuntimeTypeName &&
+		       EnumUnderlyingTypeName == other.EnumUnderlyingTypeName &&
 		       Name == other.Name &&
 		       SerializationKind == other.SerializationKind &&
 		       IsNullableValueType == other.IsNullableValueType &&
@@ -69,6 +74,7 @@ internal sealed class NetworkMessageParameterModel : IEquatable<NetworkMessagePa
 		unchecked {
 			int hashCode = TypeName.GetHashCode();
 			hashCode = (hashCode * 397) ^ RuntimeTypeName.GetHashCode();
+			hashCode = (hashCode * 397) ^ (EnumUnderlyingTypeName?.GetHashCode() ?? 0);
 			hashCode = (hashCode * 397) ^ Name.GetHashCode();
 			hashCode = (hashCode * 397) ^ (int)SerializationKind;
 			hashCode = (hashCode * 397) ^ IsNullableValueType.GetHashCode();
@@ -88,6 +94,10 @@ internal sealed class NetworkMessageParameterModel : IEquatable<NetworkMessagePa
 	}
 
 	private static (NetworkPropertySerializationKind SerializationKind, ImmutableArray<NetworkStructFieldModel> StructFields) GetSerializationMetadata(ITypeSymbol type) {
+		if (type is INamedTypeSymbol { EnumUnderlyingType: { } underlyingType }) {
+			type = underlyingType;
+		}
+
 		switch (type.SpecialType) {
 			case SpecialType.System_Boolean:
 				return (NetworkPropertySerializationKind.Boolean, ImmutableArray<NetworkStructFieldModel>.Empty);

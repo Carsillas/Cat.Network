@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Reflection;
 
 namespace Cat.Network;
@@ -28,6 +29,12 @@ internal static class NetworkObjectUpgradeCodec {
 
 			writer.WriteByte(1);
 			SerializeValue(writer, nullableUnderlyingType, value, context, stringLengthPrefixed, networkObjectAsProperty);
+			return;
+		}
+
+		if (type.IsEnum) {
+			Type underlyingType = Enum.GetUnderlyingType(type);
+			SerializeValue(writer, underlyingType, Convert.ChangeType(value, underlyingType, CultureInfo.InvariantCulture), context, stringLengthPrefixed, networkObjectAsProperty);
 			return;
 		}
 
@@ -87,6 +94,11 @@ internal static class NetworkObjectUpgradeCodec {
 				1 => DeserializeValue(nullableUnderlyingType, data, ref offset, context, stringLengthPrefixed, networkObjectAsProperty),
 				_ => throw new InvalidOperationException("Upgrade field nullable flag is invalid.")
 			};
+		}
+
+		if (type.IsEnum) {
+			object underlyingValue = DeserializeValue(Enum.GetUnderlyingType(type), data, ref offset, context, stringLengthPrefixed, networkObjectAsProperty)!;
+			return Enum.ToObject(type, underlyingValue);
 		}
 
 		if (type == typeof(bool)) {
@@ -248,7 +260,8 @@ internal static class NetworkObjectUpgradeCodec {
 			return IsSupportedStructFieldType(nullableUnderlyingType, visitedTypes);
 		}
 
-		if (type == typeof(bool) ||
+		if (type.IsEnum ||
+		    type == typeof(bool) ||
 		    type == typeof(byte) ||
 		    type == typeof(sbyte) ||
 		    type == typeof(short) ||

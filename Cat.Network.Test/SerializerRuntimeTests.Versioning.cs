@@ -6,6 +6,19 @@ namespace Cat.Network.Test;
 
 public sealed partial class SerializerRuntimeTests {
 	[Test]
+	public void Deserialize_OlderNamePayload_UpgradesStructWithNullableEnumField() {
+		TypeCatalogue catalogue = RegisterTypes(typeof(RelayEnumState));
+		RelayEnumState target = new();
+
+		Deserialize(target, catalogue, BuildObjectPayload(
+			1,
+			MemberIdentificationMode.Name,
+			BuildNameField("LegacyDetails", [1, 0xFE])));
+
+		Assert.That(target.Details.Code, Is.EqualTo(SignedWireCode.Negative));
+	}
+
+	[Test]
 	public void Deserialize_OlderNamePayload_UsesSequentialUpgradeMethod() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RenamedPrimitiveState));
 		RenamedPrimitiveState target = new();
