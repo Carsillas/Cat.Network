@@ -7,6 +7,8 @@ namespace Cat.Network;
 public abstract class NetworkDictionary<TKey, TValue> : IDictionary<TKey, TValue>, INetworkCollection where TKey : notnull {
 	private static NetworkCollectionSerializer.ItemCodec<TKey> KeyCodec { get; } = NetworkCollectionSerializer.GetCodec<TKey>();
 	private static NetworkCollectionSerializer.ItemCodec<TValue> ValueCodec { get; } = NetworkCollectionSerializer.GetCodec<TValue>();
+	[ThreadStatic]
+	private static HashSet<NetworkObject>? availableFullWriteSet;
 
 	public delegate void DictionaryChangedEvent(NetworkDictionary<TKey, TValue> sender, TKey key);
 
@@ -163,30 +165,50 @@ public abstract class NetworkDictionary<TKey, TValue> : IDictionary<TKey, TValue
 				operationCount++;
 			}
 		} else {
-			HashSet<TKey> touchedKeys = [];
+			operationCount = WriteDirtyOperations(writer, context, options);
+		}
+
+		writer.WriteInt32(operationCountRange, operationCount);
+	}
+
+	private int WriteDirtyOperations(BufferWriter writer, SerializationContext context, SerializationOptions options) {
+		HashSet<NetworkObject>? fullWrites = null;
+		int operationCount = 0;
+		try {
 			foreach (NetworkDictionaryOperation<TKey, TValue> operation in OperationBuffer) {
 				WriteOperation(writer, operation, context, options);
 				operationCount++;
-				if (operation.OperationType != NetworkCollectionOperationType.Clear) {
-					touchedKeys.Add(operation.Key);
+				if (ValueCodec.IsNetworkObject &&
+				    operation.OperationType is (NetworkCollectionOperationType.Add or NetworkCollectionOperationType.Set) &&
+				    operation.Value is NetworkObject item) {
+					if (fullWrites is null) {
+						fullWrites = availableFullWriteSet ?? new(ReferenceEqualityComparer.Instance);
+						availableFullWriteSet = null;
+					}
+
+					fullWrites.Add(item);
 				}
 			}
 
 			if (ValueCodec.IsNetworkObject) {
+				// Structural operations establish the final entries before any child delta is applied.
 				foreach ((TKey key, TValue value) in Items) {
-					if (touchedKeys.Contains(key) || value is not NetworkObject item || !NetworkCollectionSerializer.HasDirtyState(item)) {
+					if (value is not NetworkObject item || fullWrites?.Contains(item) == true || !NetworkCollectionSerializer.HasDirtyState(item)) {
 						continue;
 					}
 
-					WriteOperationType(writer, NetworkCollectionOperationType.Update);
-					WriteKey(writer, key, context, options);
-					WriteValue(writer, value, context, options, update: true);
+					WriteOperation(writer, new NetworkDictionaryOperation<TKey, TValue>(NetworkCollectionOperationType.Update, key, value), context, options);
 					operationCount++;
 				}
 			}
-		}
 
-		writer.WriteInt32(operationCountRange, operationCount);
+			return operationCount;
+		} finally {
+			if (fullWrites is not null) {
+				fullWrites.Clear();
+				availableFullWriteSet ??= fullWrites;
+			}
+		}
 	}
 
 	void INetworkCollection.Deserialize(ReadOnlySpan<byte> data, SerializationContext context) {
@@ -244,7 +266,6 @@ public abstract class NetworkDictionary<TKey, TValue> : IDictionary<TKey, TValue
 
 					if (Items.TryGetValue(key, out TValue? value)) {
 						ValueCodec.DeserializeUpdate(value, data.Slice(offset, valueLength), context);
-						OperationBuffer.Add(new NetworkDictionaryOperation<TKey, TValue>(NetworkCollectionOperationType.Update, key, value));
 						changed = true;
 					}
 

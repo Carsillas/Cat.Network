@@ -6,6 +6,8 @@ namespace Cat.Network;
 
 public abstract class NetworkList<T> : IList<T>, INetworkCollection {
 	private static NetworkCollectionSerializer.ItemCodec<T> Codec { get; } = NetworkCollectionSerializer.GetCodec<T>();
+	[ThreadStatic]
+	private static HashSet<NetworkObject>? availableFullWriteSet;
 
 	internal NetworkList() { }
 
@@ -148,33 +150,51 @@ public abstract class NetworkList<T> : IList<T>, INetworkCollection {
 				operationCount++;
 			}
 		} else {
-			HashSet<int> touchedIndices = [];
+			operationCount = WriteDirtyOperations(writer, context, options);
+		}
+
+		writer.WriteInt32(operationCountRange, operationCount);
+	}
+
+	private int WriteDirtyOperations(BufferWriter writer, SerializationContext context, SerializationOptions options) {
+		HashSet<NetworkObject>? fullWrites = null;
+		int operationCount = 0;
+		try {
 			foreach (NetworkCollectionOperation<T> operation in OperationBuffer) {
 				WriteOperation(writer, operation, context, options);
 				operationCount++;
-				if (operation.Index >= 0) {
-					touchedIndices.Add(operation.Index);
+				if (Codec.IsNetworkObject &&
+				    operation.OperationType is (NetworkCollectionOperationType.Add or NetworkCollectionOperationType.Insert or NetworkCollectionOperationType.Set) &&
+				    operation.Value is NetworkObject item) {
+					if (fullWrites is null) {
+						fullWrites = availableFullWriteSet ?? new(ReferenceEqualityComparer.Instance);
+						availableFullWriteSet = null;
+					}
+
+					fullWrites.Add(item);
 				}
 			}
 
 			if (Codec.IsNetworkObject) {
+				// Structural operations establish the final indices before any child delta is applied.
 				for (int index = 0; index < Items.Count; index++) {
-					if (touchedIndices.Contains(index) || Items[index] is not NetworkObject item || !NetworkCollectionSerializer.HasDirtyState(item)) {
+					T value = Items[index];
+					if (value is not NetworkObject item || fullWrites?.Contains(item) == true || !NetworkCollectionSerializer.HasDirtyState(item)) {
 						continue;
 					}
 
-					WriteOperationType(writer, NetworkCollectionOperationType.Update);
-					writer.WriteInt32(index);
-					Range itemLengthRange = writer.Reserve(4);
-					int itemStart = writer.WrittenCount;
-					Codec.SerializeUpdate(writer, Items[index], context, options);
-					writer.WriteInt32(itemLengthRange, writer.WrittenCount - itemStart);
+					WriteOperation(writer, new NetworkCollectionOperation<T>(NetworkCollectionOperationType.Update, index, value), context, options);
 					operationCount++;
 				}
 			}
-		}
 
-		writer.WriteInt32(operationCountRange, operationCount);
+			return operationCount;
+		} finally {
+			if (fullWrites is not null) {
+				fullWrites.Clear();
+				availableFullWriteSet ??= fullWrites;
+			}
+		}
 	}
 
 	void INetworkCollection.Deserialize(ReadOnlySpan<byte> data, SerializationContext context) {
@@ -241,7 +261,6 @@ public abstract class NetworkList<T> : IList<T>, INetworkCollection {
 					int itemLength = ReadInt32(data, ref offset);
 					Codec.DeserializeUpdate(Items[index], data.Slice(offset, itemLength), context);
 					offset += itemLength;
-					OperationBuffer.Add(new NetworkCollectionOperation<T>(NetworkCollectionOperationType.Update, index, Items[index]));
 					changed = true;
 					break;
 				}
