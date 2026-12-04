@@ -10,8 +10,8 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient client = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient client = new(catalogue, default);
 
 		client.Connect(daemon.Connect());
 		Pump(server, client);
@@ -95,7 +95,7 @@ public sealed partial class SerializerRuntimeTests {
 		Guid id = Guid.NewGuid();
 		storage.LoadEntity(id, entity);
 
-		new RelayServer(daemon, catalogue, storage);
+		new RelayServer(daemon, catalogue, storage, default);
 
 		Assert.Multiple(() => {
 			Assert.That(entity.Id, Is.EqualTo(id));
@@ -113,7 +113,7 @@ public sealed partial class SerializerRuntimeTests {
 		TestEntityStorage storage = new();
 		RelayValueState entity = new();
 		storage.RegisterEntity(entity);
-		new RelayServer(daemon, catalogue, storage);
+		new RelayServer(daemon, catalogue, storage, default);
 
 		Assert.That(() => storage.RegisterEntity(entity), Throws.InvalidOperationException);
 	}
@@ -136,18 +136,20 @@ public sealed partial class SerializerRuntimeTests {
 	[Test]
 	public void RelayClientProfileJoined_FiresAfterRemoteCreateRegistersProfile() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
-		ExposedRelayClient client = new(catalogue);
 		Guid profileId = Guid.NewGuid();
 		NetworkProfile? joinedProfile = null;
 		bool couldFindJoinedProfile = false;
 		int joinedCount = 0;
 
-		client.ProfileJoined += joined => {
-			joinedCount++;
-			joinedProfile = joined;
-			couldFindJoinedProfile = client.TryGetProfile(joined.Id, out NetworkProfile? registered) &&
-			                         ReferenceEquals(registered, joined);
-		};
+		ExposedRelayClient client = null!;
+		client = new(catalogue, new RelayClientHandlers {
+			ProfileJoined = joined => {
+				joinedCount++;
+				joinedProfile = joined;
+				couldFindJoinedProfile = client.TryGetProfile(joined.Id, out NetworkProfile? registered) &&
+				                         ReferenceEquals(registered, joined);
+			}
+		});
 
 		client.Receive(new MemoryRelayTransport(), BuildProfileMessage(catalogue, profileId, new RelayProfileState { Value = 7 }));
 		client.Receive(new MemoryRelayTransport(), BuildProfileMessage(catalogue, profileId, new RelayProfileState { Value = 11 }));
@@ -164,7 +166,6 @@ public sealed partial class SerializerRuntimeTests {
 	[Test]
 	public void RelayClientProfileLeft_FiresWithRemovedProfileForRemoteDelete() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
-		ExposedRelayClient client = new(catalogue);
 		Guid profileId = Guid.NewGuid();
 		NetworkProfile? joinedProfile = null;
 		NetworkProfile? leftProfile = null;
@@ -172,13 +173,16 @@ public sealed partial class SerializerRuntimeTests {
 		bool profileClearedBeforeEvent = false;
 		int leftCount = 0;
 
-		client.ProfileJoined += joined => joinedProfile = joined;
-		client.ProfileLeft += left => {
-			leftCount++;
-			leftProfile = left;
-			couldFindLeftProfile = client.TryGetProfile(left.Id, out _);
-			profileClearedBeforeEvent = client.Profile is null;
-		};
+		ExposedRelayClient client = null!;
+		client = new(catalogue, new RelayClientHandlers {
+			ProfileJoined = joined => joinedProfile = joined,
+			ProfileLeft = left => {
+				leftCount++;
+				leftProfile = left;
+				couldFindLeftProfile = client.TryGetProfile(left.Id, out _);
+				profileClearedBeforeEvent = client.Profile is null;
+			}
+		});
 
 		client.Receive(new MemoryRelayTransport(), BuildProfileMessage(catalogue, profileId, new RelayProfileState { Value = 7 }));
 		client.Receive(new MemoryRelayTransport(), BuildAssignProfileMessage(profileId));
@@ -194,27 +198,21 @@ public sealed partial class SerializerRuntimeTests {
 	}
 
 	[Test]
-	public void RelayClientProfileLifecycleEvents_ContainSubscriberExceptions() {
+	public void RelayClientProfileLifecycleHandlers_ReportExceptions() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
-		ExposedRelayClient client = new(catalogue);
 		Guid profileId = Guid.NewGuid();
-		int joinedCount = 0;
-		int leftCount = 0;
 		List<Exception> handlerExceptions = [];
 
-		client.EventHandlerException += _ => throw new InvalidOperationException("Exception handler failed.");
-		client.EventHandlerException += handlerExceptions.Add;
-		client.ProfileJoined += _ => throw new InvalidOperationException("Profile joined handler failed.");
-		client.ProfileJoined += _ => joinedCount++;
-		client.ProfileLeft += _ => throw new InvalidOperationException("Profile left handler failed.");
-		client.ProfileLeft += _ => leftCount++;
+		ExposedRelayClient client = new(catalogue, new RelayClientHandlers {
+			EventHandlerException = handlerExceptions.Add,
+			ProfileJoined = _ => throw new InvalidOperationException("Profile joined handler failed."),
+			ProfileLeft = _ => throw new InvalidOperationException("Profile left handler failed.")
+		});
 
 		Assert.That(() => client.Receive(new MemoryRelayTransport(), BuildProfileMessage(catalogue, profileId, new RelayProfileState())), Throws.Nothing);
 		Assert.That(() => client.Receive(new MemoryRelayTransport(), BuildDeleteProfileMessage(profileId)), Throws.Nothing);
 
 		Assert.Multiple(() => {
-			Assert.That(joinedCount, Is.EqualTo(1));
-			Assert.That(leftCount, Is.EqualTo(1));
 			Assert.That(handlerExceptions.Select(static exception => exception.Message), Is.EqualTo(new[] {
 				"Profile joined handler failed.",
 				"Profile left handler failed."
@@ -222,30 +220,14 @@ public sealed partial class SerializerRuntimeTests {
 		});
 	}
 
-	[Test]
-	public void RelayClientProfileLifecycleEvents_RemoveUnsubscribesHandler() {
-		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
-		ExposedRelayClient client = new(catalogue);
-		int joinedCount = 0;
-
-		void OnJoined(NetworkProfile _) {
-			joinedCount++;
-		}
-
-		client.ProfileJoined += OnJoined;
-		client.ProfileJoined -= OnJoined;
-		client.Receive(new MemoryRelayTransport(), BuildProfileMessage(catalogue, Guid.NewGuid(), new RelayProfileState()));
-
-		Assert.That(joinedCount, Is.EqualTo(0));
-	}
 
 	[Test]
 	public void RelayClientConnect_ReceivesOtherClientProfiles() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		Pump(server, firstClient);
@@ -268,9 +250,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayClientProfileUpdate_SendsOwnProfileToOtherClients() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -298,7 +280,7 @@ public sealed partial class SerializerRuntimeTests {
 		AcceptedRelayDaemon daemon = new(
 			(firstTransport, firstProfile),
 			(secondTransport, secondProfile));
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
 
 		server.Tick();
 		firstTransport.SentMessages.Clear();
@@ -352,8 +334,8 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		ExposedRelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 		MemoryRelayTransport firstTransport = daemon.Connect();
 
 		firstClient.Connect(firstTransport);
@@ -376,9 +358,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayServerRemoveTransport_RemovesDisconnectedProfileOnTick() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 		MemoryRelayTransport secondTransport = daemon.Connect();
 
 		firstClient.Connect(daemon.Connect());
@@ -400,9 +382,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayServerTransportDisconnected_RemovesDisconnectedProfileOnTick() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 		MemoryRelayTransport secondTransport = daemon.Connect();
 
 		firstClient.Connect(daemon.Connect());
@@ -427,7 +409,7 @@ public sealed partial class SerializerRuntimeTests {
 		AcceptedRelayDaemon daemon = new(
 			(firstTransport, firstProfile),
 			(secondTransport, secondProfile));
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
 
 		server.Tick();
 		Guid disconnectedProfileId = secondProfile.Id;
@@ -451,7 +433,7 @@ public sealed partial class SerializerRuntimeTests {
 		AcceptedRelayDaemon daemon = new(
 			(firstTransport, firstProfile),
 			(secondTransport, secondProfile));
-		RelayServer server = new(daemon, catalogue, serverStorage);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
 
 		server.Tick();
 		Guid disconnectedProfileId = secondProfile.Id;
@@ -472,8 +454,8 @@ public sealed partial class SerializerRuntimeTests {
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
 		ExposedRelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 		MemoryRelayTransport firstTransport = daemon.Connect();
 		MemoryRelayTransport secondTransport = daemon.Connect();
 
@@ -506,7 +488,7 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		ExposedRelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient client = new(catalogue);
+		RelayClient client = new(catalogue, default);
 		MemoryRelayTransport transport = daemon.Connect();
 
 		client.Connect(transport);
@@ -524,9 +506,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient ownerClient = new(catalogue);
-		RelayClient observerClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient ownerClient = new(catalogue, default);
+		RelayClient observerClient = new(catalogue, default);
 		MemoryRelayTransport ownerTransport = daemon.Connect();
 
 		ownerClient.Connect(ownerTransport);
@@ -557,9 +539,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient ownerClient = new(catalogue);
-		RelayClient observerClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient ownerClient = new(catalogue, default);
+		RelayClient observerClient = new(catalogue, default);
 		MemoryRelayTransport ownerTransport = daemon.Connect();
 
 		ownerClient.Connect(ownerTransport);
@@ -586,9 +568,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -621,14 +603,21 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayValueState entity = new() { Value = 3 };
+		int ownershipLostCount = 0;
+		RelayClient firstClient = new(catalogue, new RelayClientHandlers {
+			EntityOwnershipLost = lost => {
+				if (lost.Id == entity.Id) {
+					ownershipLostCount++;
+				}
+			}
+		});
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		Pump(server, firstClient);
 
-		RelayValueState entity = new() { Value = 3 };
 		if (serverCreated) {
 			serverStorage.RegisterEntity(entity);
 		} else {
@@ -637,12 +626,6 @@ public sealed partial class SerializerRuntimeTests {
 		Pump(server, firstClient);
 		Assert.That(firstClient.TryGetEntity(entity.Id, out NetworkEntity? firstClientEntity), Is.True);
 		Assert.That(firstClientEntity!.IsOwner, Is.True);
-		int ownershipLostCount = 0;
-		firstClient.EntityOwnershipLost += lost => {
-			if (lost.Id == entity.Id) {
-				ownershipLostCount++;
-			}
-		};
 
 		// TestEntityStorage keeps every entity relevant to every client throughout the join.
 		secondClient.Connect(daemon.Connect());
@@ -672,18 +655,20 @@ public sealed partial class SerializerRuntimeTests {
 	[Test]
 	public void RelayClientEntityObserved_FiresAfterLocalSpawnRegistersEntity() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
-		RelayClient client = new(catalogue);
 		RelayValueState entity = new() { Value = 3 };
 		NetworkEntity? observedEntity = null;
 		bool couldFindObservedEntity = false;
 		int observedCount = 0;
 
-		client.EntityObserved += observed => {
-			observedCount++;
-			observedEntity = observed;
-			couldFindObservedEntity = client.TryGetEntity(observed.Id, out NetworkEntity? registered) &&
-			                          ReferenceEquals(registered, observed);
-		};
+		RelayClient client = null!;
+		client = new(catalogue, new RelayClientHandlers {
+			EntityObserved = observed => {
+				observedCount++;
+				observedEntity = observed;
+				couldFindObservedEntity = client.TryGetEntity(observed.Id, out NetworkEntity? registered) &&
+				                          ReferenceEquals(registered, observed);
+			}
+		});
 
 		client.Spawn(entity);
 		client.Spawn(entity);
@@ -698,18 +683,20 @@ public sealed partial class SerializerRuntimeTests {
 	[Test]
 	public void RelayClientEntityObserved_FiresAfterRemoteCreateRegistersEntity() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
-		ExposedRelayClient client = new(catalogue);
 		Guid entityId = Guid.NewGuid();
 		NetworkEntity? observedEntity = null;
 		bool couldFindObservedEntity = false;
 		int observedCount = 0;
 
-		client.EntityObserved += observed => {
-			observedCount++;
-			observedEntity = observed;
-			couldFindObservedEntity = client.TryGetEntity(observed.Id, out NetworkEntity? registered) &&
-			                          ReferenceEquals(registered, observed);
-		};
+		ExposedRelayClient client = null!;
+		client = new(catalogue, new RelayClientHandlers {
+			EntityObserved = observed => {
+				observedCount++;
+				observedEntity = observed;
+				couldFindObservedEntity = client.TryGetEntity(observed.Id, out NetworkEntity? registered) &&
+				                          ReferenceEquals(registered, observed);
+			}
+		});
 
 		client.Receive(new MemoryRelayTransport(), BuildCreateEntityMessage(catalogue, entityId, new RelayValueState { Value = 7 }));
 		client.Receive(new MemoryRelayTransport(), BuildCreateEntityMessage(catalogue, entityId, new RelayValueState { Value = 11 }));
@@ -726,17 +713,19 @@ public sealed partial class SerializerRuntimeTests {
 	[Test]
 	public void RelayClientEntityUnobserved_FiresWithRemovedEntityForLocalAndRemoteDeletes() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
-		RelayClient localClient = new(catalogue);
 		RecordingRelayTransport transport = new();
 		RelayValueState localEntity = new() { Value = 3 };
 		List<NetworkEntity> unobservedEntities = [];
 		List<bool> couldFindUnobservedEntities = [];
 
+		RelayClient localClient = null!;
+		localClient = new(catalogue, new RelayClientHandlers {
+			EntityUnobserved = unobserved => {
+				unobservedEntities.Add(unobserved);
+				couldFindUnobservedEntities.Add(localClient.TryGetEntity(unobserved.Id, out _));
+			}
+		});
 		localClient.Connect(transport);
-		localClient.EntityUnobserved += unobserved => {
-			unobservedEntities.Add(unobserved);
-			couldFindUnobservedEntities.Add(localClient.TryGetEntity(unobserved.Id, out _));
-		};
 
 		localClient.Spawn(localEntity);
 		localClient.Tick();
@@ -744,18 +733,20 @@ public sealed partial class SerializerRuntimeTests {
 		localClient.Tick();
 		localClient.Tick();
 
-		ExposedRelayClient remoteClient = new(catalogue);
 		Guid remoteEntityId = Guid.NewGuid();
 		NetworkEntity? remoteObservedEntity = null;
 		int remoteUnobservedCount = 0;
 		bool couldFindRemoteUnobservedEntity = true;
 
-		remoteClient.EntityObserved += observed => remoteObservedEntity = observed;
-		remoteClient.EntityUnobserved += unobserved => {
-			remoteUnobservedCount++;
-			couldFindRemoteUnobservedEntity = remoteClient.TryGetEntity(unobserved.Id, out _);
-			unobservedEntities.Add(unobserved);
-		};
+		ExposedRelayClient remoteClient = null!;
+		remoteClient = new(catalogue, new RelayClientHandlers {
+			EntityObserved = observed => remoteObservedEntity = observed,
+			EntityUnobserved = unobserved => {
+				remoteUnobservedCount++;
+				couldFindRemoteUnobservedEntity = remoteClient.TryGetEntity(unobserved.Id, out _);
+				unobservedEntities.Add(unobserved);
+			}
+		});
 
 		remoteClient.Receive(new MemoryRelayTransport(), BuildCreateEntityMessage(catalogue, remoteEntityId, new RelayValueState { Value = 5 }));
 		remoteClient.Receive(new MemoryRelayTransport(), BuildDeleteEntityMessage(remoteEntityId));
@@ -773,7 +764,6 @@ public sealed partial class SerializerRuntimeTests {
 	[Test]
 	public void RelayClientEntityOwnershipEvents_FireOnlyWhenOwnershipActuallyChanges() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
-		ExposedRelayClient client = new(catalogue);
 		RecordingRelayTransport transport = new();
 		RelayValueState entity = new() { Value = 3 };
 		int gainedCount = 0;
@@ -781,15 +771,17 @@ public sealed partial class SerializerRuntimeTests {
 		List<NetworkEntity> gainedEntities = [];
 		List<NetworkEntity> lostEntities = [];
 
+		ExposedRelayClient client = new(catalogue, new RelayClientHandlers {
+			EntityOwnershipGained = owned => {
+				gainedEntities.Add(owned);
+				gainedCount++;
+			},
+			EntityOwnershipLost = unowned => {
+				lostEntities.Add(unowned);
+				lostCount++;
+			}
+		});
 		client.Connect(transport);
-		client.EntityOwnershipGained += owned => {
-			gainedEntities.Add(owned);
-			gainedCount++;
-		};
-		client.EntityOwnershipLost += unowned => {
-			lostEntities.Add(unowned);
-			lostCount++;
-		};
 
 		client.Spawn(entity);
 		client.Spawn(entity);
@@ -814,28 +806,20 @@ public sealed partial class SerializerRuntimeTests {
 	}
 
 	[Test]
-	public void RelayClientEntityLifecycleEvents_ContainSubscriberExceptions() {
+	public void RelayClientEntityLifecycleHandlers_ReportExceptions() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
-		ExposedRelayClient client = new(catalogue);
 		RecordingRelayTransport transport = new();
 		RelayValueState entity = new() { Value = 3 };
-		int observedCount = 0;
-		int unobservedCount = 0;
-		int ownershipGainedCount = 0;
-		int ownershipLostCount = 0;
 		List<Exception> handlerExceptions = [];
 
+		ExposedRelayClient client = new(catalogue, new RelayClientHandlers {
+			EventHandlerException = handlerExceptions.Add,
+			EntityObserved = _ => throw new InvalidOperationException("Observed handler failed."),
+			EntityUnobserved = _ => throw new InvalidOperationException("Unobserved handler failed."),
+			EntityOwnershipGained = _ => throw new InvalidOperationException("Ownership gained handler failed."),
+			EntityOwnershipLost = _ => throw new InvalidOperationException("Ownership lost handler failed.")
+		});
 		client.Connect(transport);
-		client.EventHandlerException += _ => throw new InvalidOperationException("Exception handler failed.");
-		client.EventHandlerException += handlerExceptions.Add;
-		client.EntityObserved += _ => throw new InvalidOperationException("Observed handler failed.");
-		client.EntityObserved += _ => observedCount++;
-		client.EntityUnobserved += _ => throw new InvalidOperationException("Unobserved handler failed.");
-		client.EntityUnobserved += _ => unobservedCount++;
-		client.EntityOwnershipGained += _ => throw new InvalidOperationException("Ownership gained handler failed.");
-		client.EntityOwnershipGained += _ => ownershipGainedCount++;
-		client.EntityOwnershipLost += _ => throw new InvalidOperationException("Ownership lost handler failed.");
-		client.EntityOwnershipLost += _ => ownershipLostCount++;
 
 		Assert.That(() => client.Spawn(entity), Throws.Nothing);
 		client.Tick();
@@ -846,10 +830,6 @@ public sealed partial class SerializerRuntimeTests {
 		Assert.That(() => client.Tick(), Throws.Nothing);
 
 		Assert.Multiple(() => {
-			Assert.That(observedCount, Is.EqualTo(1));
-			Assert.That(unobservedCount, Is.EqualTo(1));
-			Assert.That(ownershipGainedCount, Is.EqualTo(2));
-			Assert.That(ownershipLostCount, Is.EqualTo(1));
 			Assert.That(handlerExceptions.Select(static exception => exception.Message), Is.EqualTo(new[] {
 				"Observed handler failed.",
 				"Ownership gained handler failed.",
@@ -860,30 +840,14 @@ public sealed partial class SerializerRuntimeTests {
 		});
 	}
 
-	[Test]
-	public void RelayClientEntityLifecycleEvents_RemoveUnsubscribesHandler() {
-		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
-		RelayClient client = new(catalogue);
-		int observedCount = 0;
-
-		void OnObserved(NetworkEntity _) {
-			observedCount++;
-		}
-
-		client.EntityObserved += OnObserved;
-		client.EntityObserved -= OnObserved;
-		client.Spawn(new RelayValueState { Value = 3 });
-
-		Assert.That(observedCount, Is.EqualTo(0));
-	}
 
 	[Test]
 	public void NetworkObjectIsOwner_DelegatesToEntityAnchor() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(PropertyChangedEntityState), typeof(DirtyChildState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient ownerClient = new(catalogue);
-		RelayClient observerClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient ownerClient = new(catalogue, default);
+		RelayClient observerClient = new(catalogue, default);
 
 		ownerClient.Connect(daemon.Connect());
 		observerClient.Connect(daemon.Connect());
@@ -911,8 +875,16 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayMessagePayload));
 		RelayProfileState serverProfile = new();
 		MemoryRelayDaemon daemon = new(() => serverProfile);
-		MessageHandlingRelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient client = new(catalogue);
+		NetworkProfile? invokingProfile = null;
+		RelayMessagePayload? received = null;
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), new RelayServerHandlers {
+			MessageReceived = (profile, message) => {
+				invokingProfile = profile;
+				received = (RelayMessagePayload)message;
+				((RelayProfileState)profile).Value = received.Value;
+			}
+		});
+		RelayClient client = new(catalogue, default);
 		client.Connect(daemon.Connect());
 		Pump(server, client);
 
@@ -921,18 +893,55 @@ public sealed partial class SerializerRuntimeTests {
 		payload.Value = 99;
 		Pump(server, client);
 
-		Assert.That(server.InvokingProfile, Is.SameAs(serverProfile));
-		Assert.That(server.Message, Is.TypeOf<RelayMessagePayload>());
-		RelayMessagePayload received = (RelayMessagePayload)server.Message!;
-		Assert.That(received.Label, Is.EqualTo("request"));
+		Assert.That(invokingProfile, Is.SameAs(serverProfile));
+		Assert.That(received, Is.TypeOf<RelayMessagePayload>());
+		Assert.That(received!.Label, Is.EqualTo("request"));
 		Assert.That(received.Value, Is.EqualTo(42));
 		Assert.That(((RelayProfileState)client.Profile!).Value, Is.EqualTo(42));
 	}
 
 	[Test]
+	public void RelayServer_MessageReceived_ContinuesAfterHandlerAndErrorReporterThrow() {
+		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayMessagePayload));
+		RelayProfileState serverProfile = new();
+		MemoryRelayDaemon daemon = new(() => serverProfile);
+		InvalidOperationException failure = new("Message handler failed.");
+		List<Exception> errors = [];
+		List<(NetworkProfile Profile, int Value)> received = [];
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), new RelayServerHandlers {
+			MessageReceived = (profile, message) => {
+				int value = ((RelayMessagePayload)message).Value;
+				received.Add((profile, value));
+				if (value == 1) {
+					throw failure;
+				}
+			},
+			EventHandlerException = exception => {
+				errors.Add(exception);
+				throw new InvalidOperationException("Exception handler failed.");
+			}
+		});
+		RelayClient client = new(catalogue, default);
+		client.Connect(daemon.Connect());
+		Pump(server, client);
+
+		RelayMessagePayload payload = new() { Value = 1 };
+		client.SendMessage(payload);
+		payload.Value = 2;
+		client.SendMessage(payload);
+		Pump(server, client);
+
+		Assert.That(errors, Is.EqualTo(new[] { failure }));
+		Assert.That(received.Select(entry => entry.Value), Is.EqualTo(new[] { 1, 2 }));
+		foreach (var entry in received) {
+			Assert.That(entry.Profile, Is.SameAs(serverProfile));
+		}
+	}
+
+	[Test]
 	public void RelayClient_Connect_DiscardsQueuedMessagesEvenWhenReusingTransport() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayMessagePayload));
-		RelayClient client = new(catalogue);
+		RelayClient client = new(catalogue, default);
 		RecordingRelayTransport transport = new();
 		client.Connect(transport);
 		client.SendMessage(new RelayMessagePayload { Value = 1 });
@@ -950,9 +959,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayRpc_NonOwnerInvocation_ForwardsToOwnerWithInstigatorProfile() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayMessageState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient ownerClient = new(catalogue);
-		RelayClient instigatorClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient ownerClient = new(catalogue, default);
+		RelayClient instigatorClient = new(catalogue, default);
 
 		ownerClient.Connect(daemon.Connect());
 		instigatorClient.Connect(daemon.Connect());
@@ -983,9 +992,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayRpc_NonOwnerInvocation_SerializesSupportedParameterTypesDirectly() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayMessageState), typeof(RelayMessagePayload));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient ownerClient = new(catalogue);
-		RelayClient instigatorClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient ownerClient = new(catalogue, default);
+		RelayClient instigatorClient = new(catalogue, default);
 
 		ownerClient.Connect(daemon.Connect());
 		instigatorClient.Connect(daemon.Connect());
@@ -1025,9 +1034,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayEnums_RoundTripThroughPropertiesCollectionsRpcAndBroadcast() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayEnumState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient owner = new(catalogue);
-		RelayClient observer = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient owner = new(catalogue, default);
+		RelayClient observer = new(catalogue, default);
 		owner.Connect(daemon.Connect());
 		observer.Connect(daemon.Connect());
 		Pump(server, owner, observer);
@@ -1069,9 +1078,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayBroadcast_OwnerInvocation_InvokesLocallyAndForwardsToOtherClients() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayMessageState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient ownerClient = new(catalogue);
-		RelayClient observerClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient ownerClient = new(catalogue, default);
+		RelayClient observerClient = new(catalogue, default);
 
 		ownerClient.Connect(daemon.Connect());
 		observerClient.Connect(daemon.Connect());
@@ -1110,9 +1119,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayBroadcast_NonOwnerInvocation_Throws() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayMessageState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient ownerClient = new(catalogue);
-		RelayClient observerClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient ownerClient = new(catalogue, default);
+		RelayClient observerClient = new(catalogue, default);
 
 		ownerClient.Connect(daemon.Connect());
 		observerClient.Connect(daemon.Connect());
@@ -1131,9 +1140,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1159,9 +1168,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueCollectionState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1196,9 +1205,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayObjectCollectionState), typeof(DirtyChildState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1235,9 +1244,9 @@ public sealed partial class SerializerRuntimeTests {
 		TestEntityStorage serverStorage = new();
 		RelayValueState entity = new() { Value = 3 };
 		serverStorage.RegisterEntity(entity);
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1260,9 +1269,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1324,9 +1333,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayClientDelete_ThrowsWhenEntityIsNotOwned() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1345,9 +1354,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		RelevantEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1374,8 +1383,8 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient client = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient client = new(catalogue, default);
 
 		client.Connect(daemon.Connect());
 		Pump(server, client);
@@ -1405,8 +1414,8 @@ public sealed partial class SerializerRuntimeTests {
 		TestEntityStorage serverStorage = new();
 		RelayValueState entity = new() { Value = 7 };
 		serverStorage.RegisterEntity(entity);
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient client = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient client = new(catalogue, default);
 
 		client.Connect(daemon.Connect());
 		Pump(server, client);
@@ -1424,9 +1433,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1453,9 +1462,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1484,9 +1493,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1511,9 +1520,9 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayClientAssignOwner_ThrowsWhenEntityIsNotOwned() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1532,9 +1541,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		RelevantEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1559,8 +1568,8 @@ public sealed partial class SerializerRuntimeTests {
 			Path = null!
 		};
 		serverStorage.RegisterEntity(entity);
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient client = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient client = new(catalogue, default);
 
 		client.Connect(daemon.Connect());
 		Assert.That(() => Pump(server, client), Throws.Nothing);
@@ -1577,8 +1586,8 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		RelevantEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient client = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient client = new(catalogue, default);
 
 		client.Connect(daemon.Connect());
 		Pump(server, client);
@@ -1599,9 +1608,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		RelevantEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1626,9 +1635,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		RelevantEntityStorage serverStorage = new();
-		RelayServer server = new(daemon, catalogue, serverStorage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, serverStorage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
@@ -1708,26 +1717,17 @@ public sealed partial class SerializerRuntimeTests {
 			GuidBytes(ownerProfileId));
 	}
 
-	private sealed class ExposedRelayClient(TypeCatalogue typeCatalogue) : RelayClient(typeCatalogue) {
+	private sealed class ExposedRelayClient : RelayClient {
+		public ExposedRelayClient(TypeCatalogue typeCatalogue, RelayClientHandlers handlers = default) : base(typeCatalogue, handlers) { }
+
 		public void Receive(IRelayTransport sender, ReadOnlySpan<byte> message) {
 			ProcessMessage(sender, message);
 		}
 	}
 
-	private sealed class MessageHandlingRelayServer(IDaemon daemon, TypeCatalogue typeCatalogue, EntityStorage entityStorage)
-		: RelayServer(daemon, typeCatalogue, entityStorage) {
-		public NetworkProfile? InvokingProfile { get; private set; }
-		public NetworkObject? Message { get; private set; }
-
-		protected override void OnMessage(NetworkProfile invokingProfile, NetworkObject message) {
-			InvokingProfile = invokingProfile;
-			Message = message;
-			((RelayProfileState)invokingProfile).Value = ((RelayMessagePayload)message).Value;
-		}
-	}
-
-	private sealed class ExposedRelayServer(IDaemon daemon, TypeCatalogue typeCatalogue, EntityStorage entityStorage)
-		: RelayServer(daemon, typeCatalogue, entityStorage) {
+	private sealed class ExposedRelayServer : RelayServer {
+		public ExposedRelayServer(IDaemon daemon, TypeCatalogue typeCatalogue, EntityStorage entityStorage)
+			: base(daemon, typeCatalogue, entityStorage, default) { }
 
 		public void Receive(IRelayTransport sender, ReadOnlySpan<byte> message) {
 			ProcessMessage(sender, message);
@@ -1798,8 +1798,12 @@ public sealed partial class SerializerRuntimeTests {
 		}
 	}
 
-	private sealed class AcceptedRelayDaemon(params (IRelayTransport Transport, NetworkProfile Profile)[] connections) : IDaemon {
-		private Queue<(IRelayTransport Transport, NetworkProfile Profile)> Connections { get; } = new(connections);
+	private sealed class AcceptedRelayDaemon : IDaemon {
+		private Queue<(IRelayTransport Transport, NetworkProfile Profile)> Connections { get; }
+
+		public AcceptedRelayDaemon(params (IRelayTransport Transport, NetworkProfile Profile)[] connections) {
+			Connections = new(connections);
+		}
 
 		public void Tick() {
 		}

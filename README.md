@@ -186,7 +186,9 @@ public sealed class WorldStorage : IEntityStorage {
 }
 
 IDaemon daemon = new MemoryRelayDaemon(() => new PlayerProfile());
-RelayServer server = new(daemon, catalogue, new WorldStorage());
+RelayServer server = new(daemon, catalogue, new WorldStorage(), new RelayServerHandlers {
+	MessageReceived = (profile, message) => Console.WriteLine($"{profile.Id} sent {message.GetType().Name}")
+});
 server.Tick();
 ```
 
@@ -197,7 +199,9 @@ Real storage implementations can use spatial partitioning or other world-state i
 Clients connect to a transport, then `Tick()` pumps incoming messages and sends entity diffs the client owns.
 
 ```csharp
-RelayClient client = new(catalogue);
+RelayClient client = new(catalogue, new RelayClientHandlers {
+	EntityObserved = entity => Console.WriteLine($"Observed entity {entity.Id}")
+});
 client.Connect(((MemoryRelayDaemon)daemon).Connect());
 
 ProjectileEntity projectile = new() {

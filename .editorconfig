@@ -1,0 +1,3 @@
+[*.cs]
+# Use primary constructors for data-only types. Give types with methods explicit constructors.
+csharp_style_prefer_primary_constructors = false

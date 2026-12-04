@@ -30,10 +30,10 @@ public sealed partial class SerializerRuntimeTests {
 		int profileValue = 0;
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState { Value = ++profileValue });
 		RelevantEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
-		RelayClient owner = new(catalogue);
-		RelayClient knownObserver = new(catalogue);
-		RelayClient newObserver = new(catalogue);
+		RelayServer server = new(daemon, catalogue, storage, default);
+		RelayClient owner = new(catalogue, default);
+		RelayClient knownObserver = new(catalogue, default);
+		RelayClient newObserver = new(catalogue, default);
 		RelayClient[] connectionOrder = newObserverFirst
 			? [newObserver, owner, knownObserver]
 			: [owner, knownObserver, newObserver];
@@ -77,7 +77,7 @@ public sealed partial class SerializerRuntimeTests {
 		RelayProfileState profile = new();
 		AcceptedRelayDaemon daemon = new((transport, profile));
 		RelevantEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
+		RelayServer server = new(daemon, catalogue, storage, default);
 		RelayObjectCollectionState entity = new();
 		DirtyChildState child = new() { Value = 5 };
 		entity.Children.Add(child);
@@ -109,7 +109,7 @@ public sealed partial class SerializerRuntimeTests {
 		ThrowingRelayTransport transport = new();
 		AcceptedRelayDaemon daemon = new((transport, new RelayProfileState()));
 		TestEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
+		RelayServer server = new(daemon, catalogue, storage, default);
 		server.Tick();
 		transport.SentMessages.Clear();
 		transport.ThrowOnSend = true;
@@ -141,7 +141,7 @@ public sealed partial class SerializerRuntimeTests {
 			? new(failedConnection, successfulConnection)
 			: new(successfulConnection, failedConnection);
 		TestEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
+		RelayServer server = new(daemon, catalogue, storage, default);
 		server.Tick();
 		failedTransport.ThrowOnSend = true;
 		RelayCollectionsState entity = new();
@@ -165,9 +165,9 @@ public sealed partial class SerializerRuntimeTests {
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState { Value = ++profileValue });
 		TestEntityStorage storage = new();
 		storage.RegisterEntity(entity);
-		RelayServer server = new(daemon, catalogue, storage);
-		RelayClient firstClient = new(catalogue);
-		RelayClient secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, storage, default);
+		RelayClient firstClient = new(catalogue, default);
+		RelayClient secondClient = new(catalogue, default);
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
 

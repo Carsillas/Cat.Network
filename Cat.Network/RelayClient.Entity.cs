@@ -10,7 +10,7 @@ public partial class RelayClient {
 		bool ownershipGained = OwnedEntityIds.Add(entity.Id);
 		RegisterEntity(entity);
 		if (ownershipGained) {
-			RaiseEntityEvent(EntityOwnershipGainedHandlers, entity);
+			InvokeHandler(_handlers.EntityOwnershipGained, entity);
 		}
 
 		EntitiesToSpawn.Add(entity);
@@ -156,7 +156,7 @@ public partial class RelayClient {
 		Entities.Add(entity);
 		EntitiesById[entity.Id] = entity;
 		entity.Peer = this;
-		RaiseEntityEvent(EntityObservedHandlers, entity);
+		InvokeHandler(_handlers.EntityObserved, entity);
 		return true;
 	}
 
@@ -170,7 +170,7 @@ public partial class RelayClient {
 		EntitiesById.Remove(entity.Id);
 		OwnedEntityIds.Remove(entity.Id);
 		entity.Peer = null;
-		RaiseEntityEvent(EntityUnobservedHandlers, entity);
+		InvokeHandler(_handlers.EntityUnobserved, entity);
 		return true;
 	}
 
@@ -180,7 +180,7 @@ public partial class RelayClient {
 		}
 
 		entity.Peer = this;
-		RaiseEntityEvent(EntityOwnershipGainedHandlers, entity);
+		InvokeHandler(_handlers.EntityOwnershipGained, entity);
 		return true;
 	}
 
@@ -189,7 +189,7 @@ public partial class RelayClient {
 			return false;
 		}
 
-		RaiseEntityEvent(EntityOwnershipLostHandlers, entity);
+		InvokeHandler(_handlers.EntityOwnershipLost, entity);
 		return true;
 	}
 

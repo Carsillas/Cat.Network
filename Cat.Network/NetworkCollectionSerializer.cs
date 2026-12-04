@@ -395,21 +395,33 @@ internal static class NetworkCollectionSerializer {
 		SerializeItem<object> SerializeUpdate,
 		DeserializeField Deserialize);
 
-	internal sealed class ItemCodec<T>(
-		bool isNetworkObject,
-		SerializeItem<T> serializeFull,
-		SerializeItem<T> serializeUpdate,
-		DeserializeItem<T> deserializeFull,
-		DeserializeUpdatedItem<T> deserializeUpdate) {
+	internal sealed class ItemCodec<T> {
+		private readonly SerializeItem<T> _serializeFull;
+		private readonly SerializeItem<T> _serializeUpdate;
+		private readonly DeserializeItem<T> _deserializeFull;
+		private readonly DeserializeUpdatedItem<T> _deserializeUpdate;
 
-		public bool IsNetworkObject { get; } = isNetworkObject;
+		public bool IsNetworkObject { get; }
+
+		public ItemCodec(
+			bool isNetworkObject,
+			SerializeItem<T> serializeFull,
+			SerializeItem<T> serializeUpdate,
+			DeserializeItem<T> deserializeFull,
+			DeserializeUpdatedItem<T> deserializeUpdate) {
+			IsNetworkObject = isNetworkObject;
+			_serializeFull = serializeFull;
+			_serializeUpdate = serializeUpdate;
+			_deserializeFull = deserializeFull;
+			_deserializeUpdate = deserializeUpdate;
+		}
 
 		public void SerializeFull(BufferWriter writer, T item, SerializationContext context, SerializationOptions options) {
-			serializeFull(writer, item, context, options);
+			_serializeFull(writer, item, context, options);
 		}
 
 		public void SerializeUpdate(BufferWriter writer, T item, SerializationContext context, SerializationOptions options) {
-			serializeUpdate(writer, item, context, options);
+			_serializeUpdate(writer, item, context, options);
 		}
 
 		public T DeserializeFull(ReadOnlySpan<byte> data, SerializationContext context) {
@@ -423,11 +435,11 @@ internal static class NetworkCollectionSerializer {
 		}
 
 		public T Read(ReadOnlySpan<byte> data, ref int offset, SerializationContext context) {
-			return deserializeFull(data, ref offset, context);
+			return _deserializeFull(data, ref offset, context);
 		}
 
 		public void DeserializeUpdate(T item, ReadOnlySpan<byte> data, SerializationContext context) {
-			deserializeUpdate(item, data, context);
+			_deserializeUpdate(item, data, context);
 		}
 	}
 

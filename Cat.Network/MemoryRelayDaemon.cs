@@ -3,9 +3,9 @@ using System.Diagnostics.CodeAnalysis;
 namespace Cat.Network;
 
 public sealed class MemoryRelayDaemon : IDaemon {
-	private readonly List<PendingConnection> pendingConnections = [];
-	private readonly Queue<AcceptedConnection> acceptedConnections = [];
-	private readonly Dictionary<IRelayTransport, PendingConnection> pendingConnectionsByTransport = [];
+	private readonly List<PendingConnection> _pendingConnections = [];
+	private readonly Queue<AcceptedConnection> _acceptedConnections = [];
+	private readonly Dictionary<IRelayTransport, PendingConnection> _pendingConnectionsByTransport = [];
 	private Func<NetworkProfile> ProfileFactory { get; }
 
 	public MemoryRelayDaemon(Func<NetworkProfile> profileFactory) {
@@ -19,15 +19,15 @@ public sealed class MemoryRelayDaemon : IDaemon {
 		serverTransport.Remote = clientTransport;
 		var connection = new PendingConnection(serverTransport);
 		serverTransport.MessageReceived += OnPendingConnectionMessageReceived;
-		pendingConnections.Add(connection);
-		pendingConnectionsByTransport.Add(serverTransport, connection);
+		_pendingConnections.Add(connection);
+		_pendingConnectionsByTransport.Add(serverTransport, connection);
 
 		return clientTransport;
 	}
 
 	public void Tick() {
-		for (int i = pendingConnections.Count - 1; i >= 0; i--) {
-			PendingConnection connection = pendingConnections[i];
+		for (int i = _pendingConnections.Count - 1; i >= 0; i--) {
+			PendingConnection connection = _pendingConnections[i];
 
 			if (!connection.PingSent) {
 				connection.Transport.Send(RelayHandshake.Ping);
@@ -37,16 +37,16 @@ public sealed class MemoryRelayDaemon : IDaemon {
 			connection.Transport.PumpMessages();
 
 			if (connection.Accepted) {
-				pendingConnections.RemoveAt(i);
+				_pendingConnections.RemoveAt(i);
 				connection.Transport.MessageReceived -= OnPendingConnectionMessageReceived;
-				pendingConnectionsByTransport.Remove(connection.Transport);
-				acceptedConnections.Enqueue(new AcceptedConnection(connection.Transport, ProfileFactory()));
+				_pendingConnectionsByTransport.Remove(connection.Transport);
+				_acceptedConnections.Enqueue(new AcceptedConnection(connection.Transport, ProfileFactory()));
 			}
 		}
 	}
 
 	public bool TryAcceptConnection([NotNullWhen(true)] out IRelayTransport? transport, [NotNullWhen(true)] out NetworkProfile? profile) {
-		if (acceptedConnections.TryDequeue(out AcceptedConnection? connection)) {
+		if (_acceptedConnections.TryDequeue(out AcceptedConnection? connection)) {
 			transport = connection.Transport;
 			profile = connection.Profile;
 			return true;
@@ -58,7 +58,7 @@ public sealed class MemoryRelayDaemon : IDaemon {
 	}
 
 	private void OnPendingConnectionMessageReceived(IRelayTransport sender, ReadOnlySpan<byte> message) {
-		if (!pendingConnectionsByTransport.TryGetValue(sender, out PendingConnection? connection)) {
+		if (!_pendingConnectionsByTransport.TryGetValue(sender, out PendingConnection? connection)) {
 			return;
 		}
 

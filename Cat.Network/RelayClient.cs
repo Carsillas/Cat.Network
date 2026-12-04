@@ -2,7 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Cat.Network;
 
-public partial class RelayClient(TypeCatalogue typeCatalogue) : RelayPeer(typeCatalogue) {
+public partial class RelayClient : RelayPeer {
+	private readonly RelayClientHandlers _handlers;
+
 	private const int EntityMessagePayloadLengthOffset = sizeof(byte) + sizeof(byte) + 16;
 	private const int EntityMessagePayloadOffset = EntityMessagePayloadLengthOffset + sizeof(int);
 
@@ -19,6 +21,18 @@ public partial class RelayClient(TypeCatalogue typeCatalogue) : RelayPeer(typeCa
 	private Guid? ProfileId { get; set; }
 
 	public NetworkProfile? Profile { get; private set; }
+
+	public RelayClient(TypeCatalogue typeCatalogue, RelayClientHandlers handlers) : base(typeCatalogue) {
+		_handlers = handlers;
+	}
+
+	private void InvokeHandler<T>(Action<T>? handler, T value) {
+		try {
+			handler?.Invoke(value);
+		} catch (Exception exception) {
+			ReportHandlerException(_handlers.EventHandlerException, exception);
+		}
+	}
 
 	internal override bool Owns(NetworkEntity entity) {
 		return OwnedEntityIds.Contains(entity.Id);

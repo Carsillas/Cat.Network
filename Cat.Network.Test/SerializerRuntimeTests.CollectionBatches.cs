@@ -48,8 +48,8 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterCollectionBatchTypes();
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
-		RelayClient owner = new(catalogue), observer = new(catalogue), secondObserver = new(catalogue);
+		RelayServer server = new(daemon, catalogue, storage, default);
+		RelayClient owner = new(catalogue, default), observer = new(catalogue, default), secondObserver = new(catalogue, default);
 		owner.Connect(daemon.Connect());
 		observer.Connect(daemon.Connect());
 		secondObserver.Connect(daemon.Connect());
@@ -553,8 +553,8 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterCollectionBatchTypes();
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
-		RelayClient owner = new(catalogue), observer = new(catalogue), secondObserver = new(catalogue);
+		RelayServer server = new(daemon, catalogue, storage, default);
+		RelayClient owner = new(catalogue, default), observer = new(catalogue, default), secondObserver = new(catalogue, default);
 		owner.Connect(daemon.Connect());
 		observer.Connect(daemon.Connect());
 		secondObserver.Connect(daemon.Connect());
@@ -601,8 +601,8 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterCollectionBatchTypes();
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
-		RelayClient firstClient = new(catalogue), secondClient = new(catalogue);
+		RelayServer server = new(daemon, catalogue, storage, default);
+		RelayClient firstClient = new(catalogue, default), secondClient = new(catalogue, default);
 		firstClient.Connect(daemon.Connect());
 		secondClient.Connect(daemon.Connect());
 

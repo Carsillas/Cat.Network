@@ -49,7 +49,7 @@ public partial class RelayClient {
 		}
 
 		ProfilesById[profile.Id] = profile;
-		RaiseProfileEvent(ProfileJoinedHandlers, profile);
+		InvokeHandler(_handlers.ProfileJoined, profile);
 		return true;
 	}
 
@@ -58,7 +58,7 @@ public partial class RelayClient {
 			return false;
 		}
 
-		RaiseProfileEvent(ProfileLeftHandlers, profile);
+		InvokeHandler(_handlers.ProfileLeft, profile);
 		return true;
 	}
 

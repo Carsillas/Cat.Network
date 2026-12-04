@@ -11,6 +11,14 @@ public abstract partial class RelayPeer {
 
 	internal abstract bool Owns(NetworkEntity entity);
 
+	private protected static void ReportHandlerException(Action<Exception>? handler, Exception exception) {
+		try {
+			handler?.Invoke(exception);
+		} catch (Exception) {
+			// A consumer's exception handler must not interrupt relay processing.
+		}
+	}
+
 	protected void ProcessMessage(IRelayTransport sender, ReadOnlySpan<byte> message) {
 		if (RelayHandshake.IsPing(message)) {
 			sender.Send(RelayHandshake.Pong);

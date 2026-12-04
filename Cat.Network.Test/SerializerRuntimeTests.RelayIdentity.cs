@@ -8,9 +8,9 @@ public sealed partial class SerializerRuntimeTests {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayProfileState), typeof(RelayValueState));
 		MemoryRelayDaemon daemon = new(() => new RelayProfileState());
 		TestEntityStorage storage = new();
-		RelayServer server = new(daemon, catalogue, storage);
-		RelayClient owner = new(catalogue);
-		RelayClient observer = new(catalogue);
+		RelayServer server = new(daemon, catalogue, storage, default);
+		RelayClient owner = new(catalogue, default);
+		RelayClient observer = new(catalogue, default);
 		owner.Connect(daemon.Connect());
 		observer.Connect(daemon.Connect());
 		Pump(server, owner, observer);
@@ -50,7 +50,7 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayIdentity_MutationBeforeSpawnIsSentDoesNotSendAnUpdateFirst() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
 		RecordingRelayTransport transport = new();
-		RelayClient client = new(catalogue);
+		RelayClient client = new(catalogue, default);
 		client.Connect(transport);
 		RelayValueState entity = new() { Value = 1 };
 		client.Spawn(entity);
@@ -66,7 +66,7 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayIdentity_DeletingMutatedEntityDoesNotRetainIt(bool sendBeforeDelete) {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
 		RecordingRelayTransport transport = new();
-		RelayClient client = new(catalogue);
+		RelayClient client = new(catalogue, default);
 		client.Connect(transport);
 		RelayValueState entity = new() { Value = 1 };
 		client.Spawn(entity);
@@ -102,7 +102,7 @@ public sealed partial class SerializerRuntimeTests {
 	public void RelayIdentity_EqualValuedEntitiesCanBeDeletedAfterFurtherMutation() {
 		TypeCatalogue catalogue = RegisterTypes(typeof(RelayValueState));
 		RecordingRelayTransport transport = new();
-		RelayClient client = new(catalogue);
+		RelayClient client = new(catalogue, default);
 		client.Connect(transport);
 		RelayValueState first = new() { Value = 1 };
 		RelayValueState second = new() { Value = 2 };
@@ -145,7 +145,7 @@ public sealed partial class SerializerRuntimeTests {
 		AcceptedRelayDaemon daemon = new(
 			(firstTransport, new RelayProfileState()),
 			(secondTransport, new RelayProfileState()));
-		RelayServer server = new(daemon, catalogue, storage);
+		RelayServer server = new(daemon, catalogue, storage, default);
 		server.Tick();
 		firstTransport.SentMessages.Clear();
 		secondTransport.SentMessages.Clear();
@@ -184,7 +184,7 @@ public sealed partial class SerializerRuntimeTests {
 		RecordingRelayTransport firstTransport = new();
 		RecordingRelayTransport secondTransport = new();
 		AcceptedRelayDaemon daemon = new((firstTransport, first), (secondTransport, second));
-		RelayServer server = new(daemon, catalogue, new TestEntityStorage());
+		RelayServer server = new(daemon, catalogue, new TestEntityStorage(), default);
 		if (profilesAlreadyKnown) {
 			server.Tick();
 			firstTransport.SentMessages.Clear();

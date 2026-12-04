@@ -1,6 +1,7 @@
 namespace Cat.Network;
 
 public partial class RelayServer : RelayPeer {
+	private readonly RelayServerHandlers _handlers;
 	private IDaemon Daemon { get; }
 	private EntityStorage EntityStorage { get; }
 	private List<RemoteClient> Clients { get; } = [];
@@ -16,18 +17,23 @@ public partial class RelayServer : RelayPeer {
 	private HashSet<Guid> RelevantEntityIdWorkingSet { get; } = [];
 	private HashSet<IRelayTransport> FailedTransports { get; } = [];
 
-	public RelayServer(IDaemon daemon, TypeCatalogue typeCatalogue, EntityStorage entityStorage) : base(typeCatalogue) {
+	public RelayServer(IDaemon daemon, TypeCatalogue typeCatalogue, EntityStorage entityStorage, RelayServerHandlers handlers) : base(typeCatalogue) {
+		_handlers = handlers;
 		Daemon = daemon ?? throw new ArgumentNullException(nameof(daemon));
 		EntityStorage = entityStorage ?? throw new ArgumentNullException(nameof(entityStorage));
 		EntityStorage.Attach(this);
 	}
 
-	internal override bool Owns(NetworkEntity entity) {
-		return true;
+	private void InvokeHandler<T1, T2>(Action<T1, T2>? handler, T1 arg1, T2 arg2) {
+		try {
+			handler?.Invoke(arg1, arg2);
+		} catch (Exception exception) {
+			ReportHandlerException(_handlers.EventHandlerException, exception);
+		}
 	}
 
-	/// <summary>Handles a message sent by a connected client.</summary>
-	protected virtual void OnMessage(NetworkProfile invokingProfile, NetworkObject message) {
+	internal override bool Owns(NetworkEntity entity) {
+		return true;
 	}
 
 	private protected sealed override void ProcessServerMessage(IRelayTransport sender, ReadOnlySpan<byte> message) {
@@ -43,7 +49,7 @@ public partial class RelayServer : RelayPeer {
 		NetworkObject target = (NetworkObject)Activator.CreateInstance(type)!;
 		serializer.Deserialize(target, data, new SerializationContext(TypeCatalogue));
 		ClearDirtyState(target);
-		OnMessage(client.Profile, target);
+		InvokeHandler(_handlers.MessageReceived, client.Profile, target);
 	}
 
 	public void RemoveTransport(IRelayTransport transport) {
@@ -154,9 +160,14 @@ public partial class RelayServer : RelayPeer {
 		FailedTransports.Clear();
 	}
 
-	private sealed class RemoteClient(IRelayTransport transport, NetworkProfile profile) {
-		public IRelayTransport Transport { get; } = transport;
-		public NetworkProfile Profile { get; } = profile;
+	private sealed class RemoteClient {
+		public RemoteClient(IRelayTransport transport, NetworkProfile profile) {
+			Transport = transport;
+			Profile = profile;
+		}
+
+		public IRelayTransport Transport { get; }
+		public NetworkProfile Profile { get; }
 		public HashSet<Guid> KnownEntityIds { get; } = [];
 		public HashSet<Guid> OwnedEntityIds { get; } = [];
 		public HashSet<Guid> KnownProfileIds { get; } = [];
