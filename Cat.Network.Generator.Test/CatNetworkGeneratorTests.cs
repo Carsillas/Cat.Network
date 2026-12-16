@@ -241,7 +241,8 @@ public sealed class CatNetworkGeneratorTests {
 			Assert.That(generatorDiagnostics, Is.Empty);
 			Assert.That(propertySource, Does.Contain("partial class Player : global::System.IEquatable<Player>, global::Cat.Network.INetworkObject"));
 			Assert.That(propertySource, Does.Contain("public bool Equals(global::Game.Player? other)"));
-			Assert.That(propertySource, Does.Contain("if (!base.Equals(other))"));
+			Assert.That(propertySource, Does.Contain(SyntaxFactory.ParseStatement("return Equals((object?)other);").NormalizeWhitespace().ToFullString()));
+			Assert.That(propertySource, Does.Contain("if (!base.Equals(obj))"));
 			Assert.That(propertySource, Does.Contain("EqualityComparer<global::System.String>.Default.Equals(GetName(this), GetName(other))"));
 			Assert.That(propertySource, Does.Contain("global::Cat.Network.NetworkObjectEquality.ListEquals<global::System.Int32>(GetScores(this), GetScores(other))"));
 			Assert.That(propertySource, Does.Contain("global::Cat.Network.NetworkObjectEquality.DictionaryEquals<global::System.Int32, global::System.String>(GetLabels(this), GetLabels(other))"));
@@ -946,6 +947,55 @@ public sealed class CatNetworkGeneratorTests {
 			
 			Assert.That(outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error), Is.Empty);
 		});
+	}
+
+	[Test]
+	public void Equality_IncludesPrivateNetworkPropertiesFromReferencedAssembly() {
+		static byte[] GenerateAssembly(CSharpCompilation compilation) {
+			GeneratorDriver driver = CSharpGeneratorDriver.Create(new CatNetworkGenerator());
+			driver.RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out var diagnostics);
+			Assert.That(diagnostics, Is.Empty);
+			using MemoryStream stream = new();
+			var result = output.Emit(stream);
+			Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));
+			return stream.ToArray();
+		}
+
+		byte[] parent = GenerateAssembly(CreateCompilation("""
+			using Cat.Network;
+			namespace Game;
+			[NetworkObject]
+			public partial class Actor : NetworkObject {
+				[NetworkProperty]
+				private partial int Health { get; set; }
+				public void SetHealth(int value) => Health = value;
+			}
+			""").WithAssemblyName("Actors"));
+		byte[] child = GenerateAssembly(CreateCompilation("""
+			using Cat.Network;
+			namespace Game;
+			[NetworkObject]
+			public partial class Player : Actor {
+				[NetworkProperty]
+				public partial int Score { get; set; }
+			}
+			""").AddReferences(MetadataReference.CreateFromImage(parent)));
+
+		var context = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
+		try {
+			context.LoadFromStream(new MemoryStream(parent));
+			Type player = context.LoadFromStream(new MemoryStream(child)).GetType("Game.Player", true)!;
+			object first = Activator.CreateInstance(player)!;
+			object second = Activator.CreateInstance(player)!;
+			var setHealth = player.GetMethod("SetHealth")!;
+			setHealth.Invoke(first, [10]);
+			Assert.That(first.Equals(second), Is.False);
+			setHealth.Invoke(second, [10]);
+			Assert.That(first.Equals(second), Is.True);
+			Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+		} finally {
+			context.Unload();
+		}
 	}
 
 	private static CSharpCompilation CreateCompilation(string source) {

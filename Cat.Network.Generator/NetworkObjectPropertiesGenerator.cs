@@ -154,7 +154,12 @@ internal static class NetworkObjectPropertiesGenerator {
 		return $$"""
 			public bool Equals({{model.FullyQualifiedName}}? other)
 			{
-				if (global::System.Object.ReferenceEquals(null, other))
+				return Equals((object?)other);
+			}
+
+			public override bool Equals(object? obj)
+			{
+				if (obj is not {{model.FullyQualifiedName}} other || ((object)this).GetType() != obj.GetType())
 				{
 					return false;
 				}
@@ -164,11 +169,6 @@ internal static class NetworkObjectPropertiesGenerator {
 				}
 				{{equalsBody}}
 				return true;
-			}
-
-			public override bool Equals(object? obj)
-			{
-				return obj is {{model.FullyQualifiedName}} other && Equals(other);
 			}
 
 			public override int GetHashCode()
@@ -218,7 +218,8 @@ internal static class NetworkObjectPropertiesGenerator {
 	private static string EqualityBody(NetworkObjectTypeModel model) {
 		List<string> comparisons = [];
 		if (HasEqualityBase(model)) {
-			comparisons.Add("if (!base.Equals(other))\n\t\t{\n\t\t\treturn false;\n\t\t}");
+			// Passing the typed 'other' would dispatch back here through IEquatable<T>.
+			comparisons.Add("if (!base.Equals(obj))\n\t\t{\n\t\t\treturn false;\n\t\t}");
 		}
 
 		comparisons.AddRange(model.DeclaredProperties
@@ -261,6 +262,8 @@ internal static class NetworkObjectPropertiesGenerator {
 		List<string> additions = [];
 		if (HasEqualityBase(model)) {
 			additions.Add("hash.Add(base.GetHashCode());");
+		} else {
+			additions.Add("hash.Add(((object)this).GetType());");
 		}
 
 		additions.AddRange(model.DeclaredProperties
