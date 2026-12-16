@@ -130,14 +130,56 @@ public sealed partial class SerializerRuntimeTests {
 	}
 
 	[Test]
-	public void Clone_DoesNotCopyNetworkCollections() {
-		ValueCollectionState source = new();
+	public void Clone_CopiesInheritedListInOrder() {
+		InheritedCollectionDerivedState source = new();
 		source.Values.Add(1);
 		source.Values.Add(2);
 
-		ValueCollectionState clone = source.Clone();
+		InheritedCollectionDerivedState clone = source.Clone();
 
-		Assert.That(clone.Values, Is.Empty);
+		source.Values.Clear();
+		Assert.That(clone.Values, Is.EqualTo(new[] { 1, 2 }));
+	}
+
+	[Test]
+	public void Clone_CopiesDictionaryEntriesIndependently() {
+		ValueDictionaryState source = new();
+		source.Values.Add(7, "seven");
+
+		ValueDictionaryState clone = source.Clone();
+		Assert.That(clone.Values[7], Is.EqualTo("seven"));
+		clone.Values[7] = "changed";
+
+		Assert.That(source.Values[7], Is.EqualTo("seven"));
+		Assert.That(clone.Values[7], Is.EqualTo("changed"));
+	}
+
+	[Test]
+	public void Clone_DeepCopiesListItemsAndPreservesNulls() {
+		NullableObjectCollectionState source = new();
+		source.Children.Add(null);
+		source.Children.Add(new DirtyChildState { Value = 3 });
+
+		NullableObjectCollectionState clone = source.Clone();
+
+		Assert.That(clone.Children[0], Is.Null);
+		Assert.That(clone.Children[1], Is.Not.SameAs(source.Children[1]));
+		Assert.That(clone.Children[1]!.Value, Is.EqualTo(3));
+		Assert.That(((INetworkObject)clone.Children[1]!).Parent, Is.SameAs(clone));
+	}
+
+	[Test]
+	public void Clone_DeepCopiesDictionaryValuesAndPreservesNulls() {
+		NullableObjectDictionaryState source = new();
+		source.Children.Add(5, null);
+		source.Children.Add(9, new DirtyChildState { Value = 4 });
+
+		NullableObjectDictionaryState clone = source.Clone();
+
+		Assert.That(clone.Children[5], Is.Null);
+		Assert.That(clone.Children[9], Is.Not.SameAs(source.Children[9]));
+		Assert.That(clone.Children[9]!.Value, Is.EqualTo(4));
+		Assert.That(((INetworkObject)clone.Children[9]!).Parent, Is.SameAs(clone));
 	}
 
 	[Test]

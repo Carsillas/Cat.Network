@@ -90,7 +90,10 @@ internal static class NetworkObjectPropertiesGenerator {
 			"\n",
 			model.Properties
 				.OrderBy(static property => property.PropertyIndex)
-				.Select(CloneAssignment));
+				.Select(CloneAssignment)
+				.Concat(model.Collections
+					.OrderBy(static collection => collection.PropertyIndex)
+					.Select(CloneCollection)));
 
 		return $$"""
 			public override {{model.FullyQualifiedName}} Clone()
@@ -117,6 +120,23 @@ internal static class NetworkObjectPropertiesGenerator {
 		}
 
 		return $"Set{property.Name}(clone, Get{property.Name}(this));";
+	}
+
+	private static string CloneCollection(NetworkCollectionModel collection) {
+		bool dictionary = collection.Kind == NetworkCollectionKind.Dictionary;
+		string value = dictionary ? "item.Value" : "item";
+		if (collection.IsNetworkObjectItem) {
+			value = $"({collection.ItemTypeName}){value}?.Clone()!";
+		}
+
+		string arguments = dictionary ? $"item.Key, {value}" : value;
+		return $$"""
+			Get{{collection.Name}}(clone).Clear();
+			foreach (var item in Get{{collection.Name}}(this))
+			{
+				Get{{collection.Name}}(clone).Add({{arguments}});
+			}
+			""";
 	}
 
 	private static string PropertyAccessorMethods(NetworkObjectTypeModel model) {
